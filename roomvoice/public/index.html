@@ -6,10 +6,10 @@
   <meta name="theme-color" content="#101418">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="/icon.svg">
-  <link rel="stylesheet" href="/style.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
   <title>Roomvoice</title>
 </head>
 <body>
@@ -20,8 +20,9 @@
 
   <div id="insecure" class="notice" hidden>
     <strong>Mikrofon gesperrt.</strong> Der Browser gibt das Mikrofon nur über HTTPS frei.
-    Installiere einmalig das <a id="ca-link" href="/ca.crt">Heimnetz-Zertifikat</a> und öffne dann
-    <a id="https-link" href="#">die HTTPS-Adresse</a>.
+    <span id="insecure-ha" hidden>Öffne Home Assistant über deine Adresse, die mit <b>https://</b> beginnt.</span>
+    <span id="insecure-direct" hidden>Installiere einmalig das <a id="ca-link" href="#">Heimnetz-Zertifikat</a> und öffne dann
+    <a id="https-link" href="#">die HTTPS-Adresse</a>.</span>
   </div>
 
   <main>
@@ -67,6 +68,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>

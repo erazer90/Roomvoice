@@ -14,10 +14,10 @@ import { logger } from './log.js';
 const log = logger('announcer');
 
 export class Announcer extends EventEmitter {
-  constructor({ registry, streamBase, cfg, makePlayer }) {
+  constructor({ registry, streamBaseFor, cfg, makePlayer }) {
     super();
     this.registry = registry;
-    this.streamBase = streamBase; // z. B. http://192.168.1.5:8080
+    this.streamBaseFor = streamBaseFor; // Gerät -> z. B. http://192.168.1.5:8080
     this.cfg = cfg;
     this.makePlayer = makePlayer || ((d) => (d.kind === 'sonos' ? new SonosPlayer(d) : new CastPlayer(d)));
     this.session = null;
@@ -55,12 +55,10 @@ export class Announcer extends EventEmitter {
 
     const id = randomBytes(8).toString('hex');
     const stream = new AudioStream({ id, bitrateKbps: this.cfg.bitrateKbps, backlogMs: this.cfg.backlogMs }).start();
-    const url = `${this.streamBase}/stream/${id}.mp3`;
     const s = {
       id,
       owner,
       stream,
-      url,
       state: 'connecting',
       startedAt: Date.now(),
       targets: devices.map((device) => ({ device, player: this.makePlayer(device), status: 'prepare' })),
@@ -92,7 +90,7 @@ export class Announcer extends EventEmitter {
           await t.player.snapshot();
           t.snapshotted = true;
           if (s.state === 'ending' || this.session !== s) return;
-          await t.player.play(url, vol);
+          await t.player.play(`${await this.streamBaseFor(t.device)}/stream/${id}.mp3`, vol);
           if (t.status === 'prepare') t.status = 'playing';
         } catch (err) {
           t.status = 'error';

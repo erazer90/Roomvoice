@@ -7,7 +7,7 @@ import { timingSafeEqual, createHash } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { config } from './config.js';
 import { logger } from './log.js';
-import { localIPv4s, normalizeIp, primaryIPv4 } from './net.js';
+import { localIPv4s, localIpFor, normalizeIp, primaryIPv4 } from './net.js';
 import { ensureCertificates } from './certs.js';
 import { DeviceRegistry } from './devices.js';
 import { Announcer } from './announcer.js';
@@ -30,8 +30,10 @@ export async function createApp(cfg = config, deps = {}) {
   const advertiseIp = primaryIPv4(cfg.advertiseIp);
   const streamBase = `http://${advertiseIp}:${cfg.httpPort}`;
   const registry = deps.registry || new DeviceRegistry(cfg);
-  const announcer = new Announcer({ registry, streamBase, cfg, makePlayer: deps.makePlayer });
+  const streamBaseFor = async (d) => (cfg.advertiseIp ? streamBase : `http://${await localIpFor(d.host)}:${cfg.httpPort}`);
+  const announcer = new Announcer({ registry, streamBaseFor, cfg, makePlayer: deps.makePlayer });
   const uiOverHttp = cfg.httpsPort === 0;
+  const direct = cfg.httpsPort > 0;
   const pinOk = (given) => !cfg.accessPin || timingSafeEqual(sha(given || ''), sha(cfg.accessPin));
 
   // ---------- Lautsprecher-Stream (HTTP) ----------
@@ -81,12 +83,19 @@ export async function createApp(cfg = config, deps = {}) {
     res.end(JSON.stringify(body));
   }
 
-  async function handleApi(req, res) {
+  // viaIngress: Home Assistant hat die Anmeldung bereits geprüft, die PIN entfällt.
+  async function handleApi(req, res, viaIngress) {
     const url = new URL(req.url, 'http://x');
     if (url.pathname === '/api/info') {
-      return json(res, 200, { pinRequired: !!cfg.accessPin, announceVolume: cfg.announceVolume, chime: cfg.chime });
+      return json(res, 200, {
+        pinRequired: !!cfg.accessPin && !viaIngress,
+        announceVolume: cfg.announceVolume,
+        ingress: viaIngress,
+        httpPort: cfg.httpPort,
+        httpsPort: cfg.httpsPort,
+      });
     }
-    if (!pinOk(req.headers['x-pin'])) return json(res, 401, { error: 'PIN falsch' });
+    if (!viaIngress && !pinOk(req.headers['x-pin'])) return json(res, 401, { error: 'PIN falsch' });
     if (url.pathname === '/api/devices') {
       if (url.searchParams.get('refresh') === '1' && !announcer.busy) await registry.refresh();
       return json(res, 200, { devices: registry.list(), lastScan: registry.lastScan, busy: announcer.busy });
@@ -95,8 +104,8 @@ export async function createApp(cfg = config, deps = {}) {
   }
 
   let caPath = null;
-  function handleUi(req, res) {
-    if (req.url.startsWith('/api/')) return handleApi(req, res).catch((err) => json(res, 500, { error: err.message }));
+  function handleUi(req, res, viaIngress = false) {
+    if (req.url.startsWith('/api/')) return handleApi(req, res, viaIngress).catch((err) => json(res, 500, { error: err.message }));
     if (req.url === '/ca.crt' && caPath) {
       res.writeHead(200, { 'Content-Type': 'application/x-x509-ca-cert', 'Content-Disposition': 'attachment; filename="roomvoice-ca.crt"' });
       return fs.createReadStream(caPath).pipe(res);
@@ -108,13 +117,13 @@ export async function createApp(cfg = config, deps = {}) {
     if (req.url.startsWith('/stream/')) return handleStream(req, res);
     if (uiOverHttp) return handleUi(req, res);
     if (req.url === '/ca.crt' && caPath) return handleUi(req, res);
+    if (!direct) return res.writeHead(404, { Connection: 'close' }).end();
     const host = (req.headers.host || advertiseIp).replace(/:\d+$/, '');
     res.writeHead(302, { Location: `https://${host}:${cfg.httpsPort}${req.url}` }).end();
   });
 
-  let uiServer = httpServer;
   let httpsServer = null;
-  if (!uiOverHttp) {
+  if (direct) {
     let tlsOpts;
     if (cfg.tlsCert && cfg.tlsKey) {
       tlsOpts = { cert: fs.readFileSync(cfg.tlsCert), key: fs.readFileSync(cfg.tlsKey) };
@@ -123,22 +132,31 @@ export async function createApp(cfg = config, deps = {}) {
       tlsOpts = { cert: c.cert, key: c.key };
       caPath = c.caPath;
     }
-    httpsServer = https.createServer(tlsOpts, handleUi);
-    uiServer = httpsServer;
+    httpsServer = https.createServer(tlsOpts, (req, res) => handleUi(req, res));
   }
+
+  // ---------- Home-Assistant-Ingress ----------
+  const fromIngress = (req) => normalizeIp(req.socket.remoteAddress) === cfg.ingressAllow;
+  const ingressServer =
+    cfg.ingressPort == null
+      ? null
+      : http.createServer((req, res) => (fromIngress(req) ? handleUi(req, res, true) : res.writeHead(403).end()));
 
   // ---------- WebSocket: Steuerung + Mikrofon-Audio ----------
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   let nextClient = 1;
-  uiServer.on('upgrade', (req, socket, head) => {
+  const onUpgrade = (viaIngress) => (req, socket, head) => {
     const url = new URL(req.url, 'http://x');
     if (url.pathname !== '/ws') return socket.destroy();
-    if (!pinOk(url.searchParams.get('pin'))) {
+    if (viaIngress ? !fromIngress(req) : !pinOk(url.searchParams.get('pin'))) {
       socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n');
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
-  });
+  };
+  if (httpsServer) httpsServer.on('upgrade', onUpgrade(false));
+  else if (uiOverHttp) httpServer.on('upgrade', onUpgrade(false));
+  ingressServer?.on('upgrade', onUpgrade(true));
 
   const send = (ws, obj) => ws.readyState === 1 && ws.send(JSON.stringify(obj));
   announcer.on('update', (st) => {
@@ -186,6 +204,12 @@ export async function createApp(cfg = config, deps = {}) {
   }, 10000);
   ping.unref();
 
+  const listenOn = (srv, port) =>
+    new Promise((resolve, reject) => {
+      srv.once('error', reject);
+      srv.listen(port, resolve);
+    });
+
   return {
     registry,
     announcer,
@@ -193,11 +217,16 @@ export async function createApp(cfg = config, deps = {}) {
     httpsServer,
     streamBase,
     async listen() {
-      await new Promise((r) => httpServer.listen(cfg.httpPort, r));
-      if (httpsServer) await new Promise((r) => httpsServer.listen(cfg.httpsPort, r));
+      await listenOn(httpServer, cfg.httpPort);
+      if (httpsServer) await listenOn(httpsServer, cfg.httpsPort);
+      if (ingressServer) {
+        await listenOn(ingressServer, cfg.ingressPort);
+        log.info('Bedienung über Home Assistant (Seitenleiste) bereit.');
+      }
+      log.info(`Stream-Basis: ${streamBase}`);
+      if (!httpsServer && !uiOverHttp) return null;
       const uiUrl = httpsServer ? `https://${advertiseIp}:${cfg.httpsPort}` : `http://${advertiseIp}:${cfg.httpPort}`;
       log.info(`Bedienung:   ${uiUrl}`);
-      log.info(`Stream-Basis: ${streamBase}`);
       if (caPath) log.info(`CA fürs Handy: http://${advertiseIp}:${cfg.httpPort}/ca.crt`);
       if (!cfg.accessPin) log.warn('Keine ACCESS_PIN gesetzt: jeder im Heimnetz kann Durchsagen machen.');
       return uiUrl;
@@ -209,6 +238,8 @@ export async function createApp(cfg = config, deps = {}) {
       httpServer.closeAllConnections();
       httpsServer?.close();
       httpsServer?.closeAllConnections();
+      ingressServer?.close();
+      ingressServer?.closeAllConnections();
     },
   };
 }
@@ -216,6 +247,11 @@ export async function createApp(cfg = config, deps = {}) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   let app;
   try {
+    if (config.isHaApp) {
+      const r = await fetch('http://supervisor/addons/self/info', { headers: { Authorization: `Bearer ${process.env.SUPERVISOR_TOKEN}` } });
+      if (!r.ok) throw new Error(`Supervisor antwortet mit HTTP ${r.status}`);
+      config.ingressPort = (await r.json()).data.ingress_port;
+    }
     app = await createApp();
     await app.listen();
   } catch (err) {

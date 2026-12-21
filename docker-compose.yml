@@ -1,6 +1,8 @@
 services:
   roomvoice:
-    build: .
+    build: ./roomvoice
+    init: true
+    user: "1000:1000"
     container_name: roomvoice
     restart: unless-stopped
     # Pflicht: SSDP (Sonos) und mDNS (Nest) brauchen Multicast im Heimnetz.

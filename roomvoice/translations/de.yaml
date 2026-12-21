@@ -1,0 +1,16 @@
+configuration:
+  announce_volume:
+    name: Lautstärke
+    description: Standardlautstärke der Durchsage (0 bis 100). In der Oberfläche änderbar.
+  chime:
+    name: Gong
+    description: Gong vor jeder Durchsage.
+  sonos_hosts:
+    name: Feste Sonos-Adressen
+    description: Nur nötig, wenn die automatische Suche nichts findet. Eine IP reicht.
+  cast_hosts:
+    name: Feste Nest-Adressen
+    description: "Nur nötig, wenn die automatische Suche nichts findet. Format: Name=IP"
+  access_pin:
+    name: PIN für Direktzugriff
+    description: Optional. Wenn gesetzt, ist Roomvoice zusätzlich unter https://<IP>:18443 erreichbar. Leer = nur über Home Assistant.

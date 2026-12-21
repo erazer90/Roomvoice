@@ -58,8 +58,11 @@ function askPin() {
 }
 
 function connectWs() {
-  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  const ws = new WebSocket(`${proto}://${location.host}/ws?pin=${encodeURIComponent(app.pin)}`);
+  // Relativ zur Seite: läuft direkt und hinter dem Pfad von Home Assistant.
+  const url = new URL('ws', document.baseURI);
+  url.protocol = url.protocol.replace('http', 'ws');
+  if (app.pin) url.searchParams.set('pin', app.pin);
+  const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
   app.ws = ws;
   ws.onopen = () => {
@@ -122,7 +125,7 @@ async function ensureMic() {
     ctx = new AudioContext({ latencyHint: 'interactive' });
     source = ctx.createMediaStreamSource(stream);
   }
-  await ctx.audioWorklet.addModule('/worklet.js');
+  await ctx.audioWorklet.addModule('worklet.js');
   const node = new AudioWorkletNode(ctx, 'pcm-capture', { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1 });
   node.port.onmessage = ({ data }) => {
     ui.level.style.transform = `scale(${1 + Math.min(0.25, data.level * 1.5)})`;
@@ -287,6 +290,7 @@ function renderDevices() {
       sub.className = 'sub';
       const bits = [];
       if (d.isGroup) bits.push('Lautsprechergruppe');
+      else if (d.isVideo) bits.push(`${d.model || 'Cast'} (Bildschirm)`);
       else if (d.model) bits.push(d.model);
       if (d.kind === 'sonos' && d.coordinator && d.groupMembers?.length) bits.push(`spielt mit: ${d.groupMembers.join(', ')}`);
       if (d.kind === 'sonos' && !d.coordinator && d.groupMembers?.length) bits.push('in Gruppe');
@@ -309,7 +313,7 @@ function renderDevices() {
 async function loadDevices(refresh = false) {
   if (refresh) ui.list.innerHTML = '<p class="muted">Suche Lautsprecher…</p>';
   try {
-    const r = await api(`/api/devices${refresh ? '?refresh=1' : ''}`);
+    const r = await api(`api/devices${refresh ? '?refresh=1' : ''}`);
     app.devices = r.devices;
     if (!r.devices.length && !refresh && !r.lastScan) setTimeout(() => loadDevices(), 2500);
   } catch (err) {
@@ -321,14 +325,15 @@ async function loadDevices(refresh = false) {
 
 // ---------- Start ----------
 async function init() {
+  const info = await fetch('api/info').then((r) => r.json());
   if (!window.isSecureContext) {
     $('insecure').hidden = false;
-    $('ca-link').href = `http://${location.hostname}:${location.port || 80}/ca.crt`;
-    $('https-link').href = `https://${location.hostname}:8443/`;
+    $(info.ingress ? 'insecure-ha' : 'insecure-direct').hidden = false;
+    $('ca-link').href = `http://${location.hostname}:${info.httpPort}/ca.crt`;
+    $('https-link').href = `https://${location.hostname}:${info.httpsPort}/`;
   }
-  if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if (!info.ingress && 'serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
 
-  const info = await fetch('/api/info').then((r) => r.json());
   if (info.pinRequired && !app.pin) await askPin();
   ui.volume.value = store.get('volume', info.announceVolume);
   ui.volumeOut.value = ui.volume.value;
@@ -342,7 +347,8 @@ async function init() {
     render();
   });
   $('all').addEventListener('click', () => {
-    app.devices.forEach((d) => app.selected.add(d.id));
+    // Fernseher nur auf ausdrückliche Auswahl.
+    app.devices.filter((d) => !d.isVideo).forEach((d) => app.selected.add(d.id));
     store.set('selected', [...app.selected]);
     render();
   });

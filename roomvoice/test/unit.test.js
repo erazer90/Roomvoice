@@ -77,14 +77,14 @@ test('Cast: mDNS-Records auflösen', () => {
   const devices = resolveRecords([
     { type: 'PTR', name: '_googlecast._tcp.local', data: inst },
     { type: 'SRV', name: inst, data: { port: 8009, target: 'abc.local' } },
-    { type: 'TXT', name: inst, data: [Buffer.from('id=abc'), Buffer.from('fn=Wohnzimmer'), Buffer.from('md=Google Nest Audio')] },
+    { type: 'TXT', name: inst, data: [Buffer.from('id=abc'), Buffer.from('fn=Wohnzimmer'), Buffer.from('md=Google Nest Audio'), Buffer.from('ca=199172')] },
     { type: 'A', name: 'abc.local', data: '192.168.1.30' },
     { type: 'PTR', name: '_googlecast._tcp.local', data: 'grp._googlecast._tcp.local' },
     { type: 'SRV', name: 'grp._googlecast._tcp.local', data: { port: 32187, target: 'abc.local' } },
     { type: 'TXT', name: 'grp._googlecast._tcp.local', data: ['id=g1', 'fn=Erdgeschoss', 'md=Google Cast Group'] },
   ]);
   assert.equal(devices.length, 2);
-  assert.deepEqual(devices[0], { id: 'cast:abc', kind: 'cast', name: 'Wohnzimmer', model: 'Google Nest Audio', host: '192.168.1.30', port: 8009, isGroup: false });
+  assert.deepEqual(devices[0], { id: 'cast:abc', kind: 'cast', name: 'Wohnzimmer', model: 'Google Nest Audio', host: '192.168.1.30', port: 8009, isGroup: false, isVideo: false });
   assert.equal(devices[1].isGroup, true);
   assert.equal(devices[1].port, 32187);
 });

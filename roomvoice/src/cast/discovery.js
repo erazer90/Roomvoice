@@ -43,6 +43,8 @@ export function resolveRecords(records) {
       host,
       port: s.port || 8009,
       isGroup,
+      // Bit 0 der Fähigkeiten = Bildausgabe (TV, Shield, Nest Hub).
+      isVideo: (Number(t.ca) & 1) === 1,
     });
   }
   return devices;

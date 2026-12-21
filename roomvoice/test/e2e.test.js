@@ -184,3 +184,29 @@ test('Zweite Durchsage wird abgewiesen, falscher PIN auch', { timeout: 15000 }, 
     sonos.server.closeAllConnections();
   }
 });
+
+test('Ingress: nur der Supervisor kommt durch, ohne PIN, kein Direktzugriff', { timeout: 15000 }, async () => {
+  const registry = { list: () => [], get: () => null, refresh: async () => [], lastScan: 1 };
+  const base = { ...config, httpsPort: -1, advertiseIp: '127.0.0.1', accessPin: 'x' };
+  const ok = await createApp({ ...base, httpPort: 18083, ingressPort: 18093, ingressAllow: '127.0.0.1' }, { registry });
+  const blocked = await createApp({ ...base, httpPort: 18084, ingressPort: 18094 }, { registry });
+  await ok.listen();
+  await blocked.listen();
+  try {
+    const info = await (await fetch('http://127.0.0.1:18093/api/info')).json();
+    assert.equal(info.pinRequired, false);
+    assert.equal(info.ingress, true);
+    assert.equal((await fetch('http://127.0.0.1:18093/api/devices')).status, 200);
+    const ws = new WebSocket('ws://127.0.0.1:18093/ws');
+    await new Promise((r, j) => ws.once('open', r).once('error', j));
+    ws.close();
+    assert.equal((await fetch('http://127.0.0.1:18094/api/info')).status, 403);
+    const denied = new WebSocket('ws://127.0.0.1:18094/ws');
+    assert.equal(await new Promise((r) => denied.once('error', (e) => r(/401/.test(e.message))).once('open', () => r(false))), true);
+    // Stream-Port liefert weder Oberfläche noch API.
+    assert.equal((await fetch('http://127.0.0.1:18083/api/devices')).status, 404);
+  } finally {
+    ok.close();
+    blocked.close();
+  }
+});

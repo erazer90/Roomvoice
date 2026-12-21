@@ -1,0 +1,30 @@
+name: Roomvoice
+version: "0.2.0"
+slug: roomvoice
+description: Live-Durchsagen vom Handy auf Sonos und Google Nest, ohne Aufnahme
+url: https://github.com/erazer90/Roomvoice
+arch:
+  - amd64
+  - aarch64
+init: true
+# Noetig fuer die Lautsprechersuche (SSDP/mDNS) und damit die Lautsprecher den Stream abholen koennen.
+host_network: true
+ingress: true
+# 0 = Supervisor vergibt einen freien Port.
+ingress_port: 0
+panel_icon: mdi:bullhorn
+panel_title: Roomvoice
+panel_admin: false
+options:
+  announce_volume: 45
+  chime: true
+  sonos_hosts: []
+  cast_hosts: []
+schema:
+  announce_volume: int(0,100)
+  chime: bool
+  sonos_hosts:
+    - str
+  cast_hosts:
+    - str
+  access_pin: password?

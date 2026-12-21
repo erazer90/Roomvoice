@@ -19,12 +19,21 @@ Handy (Browser/PWA) ──WebSocket (PCM)──▶ Roomvoice-Server ──ffmpeg
 | **Ablauf** | Taste drücken → „Verbinde…“ (Lautsprecher holen den Stream) → Gong → **LIVE** → loslassen → Lautsprecher spielen aus → vorheriger Zustand wird wiederhergestellt. |
 | **Aufnahme** | Keine. Audio liegt nur im Arbeitsspeicher, maximal 0,5 s Rückpuffer pro Durchsage, und wird nie auf Datenträger geschrieben. |
 
+## Installation in Home Assistant (empfohlen)
+
+1. Einstellungen → Apps → App installieren → Menü oben rechts → Repositories → `https://github.com/erazer90/Roomvoice` hinzufügen. Für einen anderen Branch `#branchname` anhängen. Das Repo muss dafür öffentlich lesbar sein.
+2. **Roomvoice** installieren, starten, „In Seitenleiste anzeigen“ einschalten.
+3. Home Assistant über eine **https://**-Adresse öffnen, sonst sperrt der Browser das Mikrofon.
+
+Die Anmeldung übernimmt Home Assistant. Jeder Benutzer deiner Instanz kann Durchsagen machen. Starten und Suchen erzeugen keinen Ton. Ton kommt nur, wenn jemand den Knopf hält.
+
+Der Rest dieser Anleitung gilt für den Betrieb ohne Home Assistant.
+
 ## Voraussetzungen
 
 - Ein Rechner, der dauerhaft im Heimnetz läuft (NAS, Raspberry Pi, Mini-PC) mit Docker, **im selben Netz/VLAN wie die Lautsprecher**.
 - **Sonos S1:** UPnP ist das Steuerprotokoll von S1. Es ist nichts einzustellen.
   **Sicherheitshinweis:** Laut [Sonos Security Advisory 2025-0002](https://www.sonos.com/security-advisory-2025-0002) (25.08.2025) kann jedes Gerät im selben Netz über UPnP-Events die Zugangstoken angemeldeter Musikdienste auslesen. Bei S1 lässt sich das nicht per Update beheben. Sonos rät, nur vertrauenswürdige Geräte ins Netz der Lautsprecher zu lassen. Die Lücke besteht unabhängig von Roomvoice. Praktisch heißt das: Gäste ins isolierte Gäste-WLAN, Sonos und Roomvoice ins Heimnetz.
-  Vorteil von S1: Die Firmware ist eingefroren. UPnP wird dort nicht mehr umgebaut, Roomvoice bricht also nicht durch Updates.
 - **Sonos S2:** UPnP muss eingeschaltet sein (App: Konto → Datenschutz & Sicherheit → UPnP). Die oben genannte Lücke ist ab S2-Version 17.1.1 geschlossen.
 - Google Nest / Google Home / Chromecast-Audio-Geräte: keine Einstellung nötig.
 
@@ -42,7 +51,7 @@ Das Log zeigt die Bedienadresse, z. B. `https://192.168.178.20:8443`, und den Li
 
 `network_mode: host` ist Pflicht. Ohne ihn finden weder die Sonos-Suche (SSDP) noch die Cast-Suche (mDNS) etwas, und die Lautsprecher erreichen den Stream nicht.
 
-Ohne Docker: Node.js ≥ 20, `ffmpeg` (mit libmp3lame) und `openssl` installieren, dann `npm ci && npm start`.
+Ohne Docker: Node.js ≥ 20, `ffmpeg` (mit libmp3lame) und `openssl` installieren, dann im Ordner `roomvoice/` `npm ci && npm start`.
 
 ## Handy einrichten (einmalig)
 
@@ -115,9 +124,10 @@ Kommen neue Hostnamen hinzu, die nicht unter die Heimnetz-Domains fallen: `data/
 ## Entwicklung
 
 ```bash
+cd roomvoice
 npm install
 npm test          # Unit-Tests + End-to-End mit simuliertem Sonos (SOAP) und simuliertem Cast-Gerät (TLS)
 LOG_LEVEL=debug npm start
 ```
 
-Aufbau: `src/audio.js` (Echtzeittakt, Jitterpuffer, ffmpeg), `src/announcer.js` (Ablauf einer Durchsage), `src/sonos/*` (UPnP), `src/cast/*` (Cast-v2-Protokoll ohne Fremdbibliothek), `public/*` (PWA).
+Aufbau (unter `roomvoice/`): `src/audio.js` (Echtzeittakt, Jitterpuffer, ffmpeg), `src/announcer.js` (Ablauf einer Durchsage), `src/sonos/*` (UPnP), `src/cast/*` (Cast-v2-Protokoll ohne Fremdbibliothek), `public/*` (PWA).
