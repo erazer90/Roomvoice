@@ -90,6 +90,11 @@ export async function discoverSonos({ timeoutMs = 3000, staticHosts = [], enable
       for (const p of parseZoneGroupState(res.ZoneGroupState || '')) byId.set(p.id, p);
     } catch {}
   }
+  // Fallback für ältere Firmware (S1) ohne GetZoneGroupState: Gerätebeschreibung jedes Players lesen.
+  if (!byId.size && seeds.size) {
+    log.warn('Topologie nicht verfügbar, lese Gerätebeschreibungen (Gruppeninfo fehlt dann).');
+    for (const p of await describeAll([...seeds])) byId.set(p.id, p);
+  }
   const players = [...byId.values()];
   // Gruppenhinweis für die UI.
   for (const p of players) {
@@ -97,4 +102,42 @@ export async function discoverSonos({ timeoutMs = 3000, staticHosts = [], enable
     p.groupMembers = members.map((m) => m.name);
   }
   return players;
+}
+
+// Liest roomName/UDN aus device_description.xml (gibt es auf S1 und S2).
+export function parseDeviceDescription(xml, host) {
+  const tag = (t) => xml.match(new RegExp(`<${t}>([^<]*)</${t}>`))?.[1];
+  const udn = tag('UDN')?.replace(/^uuid:/, '');
+  const room = tag('roomName');
+  if (!udn || !room) return null;
+  return {
+    id: `sonos:${udn}`,
+    uuid: udn,
+    kind: 'sonos',
+    name: xmlUnescape(room),
+    model: xmlUnescape(tag('modelName') || tag('displayName') || ''),
+    host,
+    port: 1400,
+    coordinator: true,
+    groupId: udn,
+  };
+}
+
+async function describeAll(hosts) {
+  const found = [];
+  await Promise.all(
+    hosts.map(async (host) => {
+      try {
+        const res = await fetch(`http://${host}:1400/xml/device_description.xml`, { signal: AbortSignal.timeout(3000) });
+        const p = parseDeviceDescription(await res.text(), host);
+        if (p) found.push(p);
+      } catch {}
+    }),
+  );
+  // Pro Raum nur ein Eintrag. Subwoofer und Surrounds können keine Durchsage annehmen.
+  const byRoom = new Map();
+  for (const p of found.sort((a, b) => Number(/sub/i.test(a.model)) - Number(/sub/i.test(b.model)))) {
+    if (!byRoom.has(p.name)) byRoom.set(p.name, p);
+  }
+  return [...byRoom.values()];
 }

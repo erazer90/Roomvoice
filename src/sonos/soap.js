@@ -50,7 +50,7 @@ export class SonosError extends Error {
   }
 }
 
-const UPNP_HINT = 'UPnP in der Sonos-App aktiv? (Konto > Datenschutz & Sicherheit > UPnP)';
+const UPNP_HINT = 'Sonos erreichbar und UPnP aktiv? (S2-App: Konto > Datenschutz & Sicherheit > UPnP)';
 
 export async function soap(host, service, action, args = {}, { timeoutMs = 5000 } = {}) {
   const svc = SERVICES[service];

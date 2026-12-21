@@ -22,8 +22,10 @@ Handy (Browser/PWA) ──WebSocket (PCM)──▶ Roomvoice-Server ──ffmpeg
 ## Voraussetzungen
 
 - Ein Rechner, der dauerhaft im Heimnetz läuft (NAS, Raspberry Pi, Mini-PC) mit Docker, **im selben Netz/VLAN wie die Lautsprecher**.
-- **Sonos (S2): UPnP muss eingeschaltet sein.** In der Sonos-App unter Konto → Datenschutz & Sicherheit → UPnP.
-  Sonos hat 2025 empfohlen, UPnP abzuschalten ([Security Advisory 2025-0002](https://www.sonos.com/security-advisory-2025-0002), 25.08.2025). Die Lücke ist ab S2-Version 17.1.1 geschlossen. Mit aktueller Firmware ist UPnP an also vertretbar. Bei S1-Geräten bleibt die Lücke offen.
+- **Sonos S1:** UPnP ist das Steuerprotokoll von S1. Es ist nichts einzustellen.
+  **Sicherheitshinweis:** Laut [Sonos Security Advisory 2025-0002](https://www.sonos.com/security-advisory-2025-0002) (25.08.2025) kann jedes Gerät im selben Netz über UPnP-Events die Zugangstoken angemeldeter Musikdienste auslesen. Bei S1 lässt sich das nicht per Update beheben. Sonos rät, nur vertrauenswürdige Geräte ins Netz der Lautsprecher zu lassen. Die Lücke besteht unabhängig von Roomvoice. Praktisch heißt das: Gäste ins isolierte Gäste-WLAN, Sonos und Roomvoice ins Heimnetz.
+  Vorteil von S1: Die Firmware ist eingefroren. UPnP wird dort nicht mehr umgebaut, Roomvoice bricht also nicht durch Updates.
+- **Sonos S2:** UPnP muss eingeschaltet sein (App: Konto → Datenschutz & Sicherheit → UPnP). Die oben genannte Lücke ist ab S2-Version 17.1.1 geschlossen.
 - Google Nest / Google Home / Chromecast-Audio-Geräte: keine Einstellung nötig.
 
 ## Installation (Docker)
@@ -103,7 +105,8 @@ Kommen neue Hostnamen hinzu, die nicht unter die Heimnetz-Domains fallen: `data/
 | Symptom | Ursache / Lösung |
 |---|---|
 | Keine Lautsprecher gefunden | `network_mode: host` fehlt, Server in anderem VLAN, oder Multicast blockiert. Dann `SONOS_HOSTS` / `CAST_HOSTS` setzen. |
-| Sonos: „HTTP 403“ oder Verbindung abgelehnt | UPnP in der Sonos-App aus. |
+| Sonos: „HTTP 403“ oder Verbindung abgelehnt | S2: UPnP in der Sonos-App aus. S1: Gerät aus oder in anderem Netz. |
+| Log: „Topologie nicht verfügbar“ | Ältere Firmware. Roomvoice findet die Räume trotzdem, zeigt aber keine Gruppeninfo an. |
 | Lautsprecher bleibt bei „puffert“ | Gerät erreicht `http://ADVERTISE_IP:8080` nicht. IP prüfen, Firewall auf dem Server prüfen. |
 | Satzanfang fehlt | Erst bei **LIVE** sprechen. Gong ggf. anlassen, er überbrückt das Anlaufen. |
 | Satzende fehlt | `TAIL_MS` erhöhen. |

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { encodeMessage, decodeMessage, FrameReader, NS } from '../src/cast/protocol.js';
 import { buildEnvelope, parseResponse, xmlEscape } from '../src/sonos/soap.js';
-import { parseZoneGroupState } from '../src/sonos/discovery.js';
+import { parseZoneGroupState, parseDeviceDescription } from '../src/sonos/discovery.js';
 import { toSonosUri } from '../src/sonos/player.js';
 import { resolveRecords } from '../src/cast/discovery.js';
 import { JitterBuffer, makeChime } from '../src/audio.js';
@@ -105,4 +105,15 @@ test('Gong hat Signal', () => {
   const c = makeChime();
   const pcm = new Int16Array(c.buffer, c.byteOffset, c.length / 2);
   assert.ok(Math.max(...pcm.slice(0, 20000)) > 5000);
+});
+
+test('Sonos S1: Gerätebeschreibung als Fallback', () => {
+  const xml = `<root><device><roomName>K&amp;üche</roomName><displayName>Play:1</displayName><modelName>Sonos PLAY:1</modelName>
+    <UDN>uuid:RINCON_000E58AABBCC01400</UDN></device></root>`;
+  const p = parseDeviceDescription(xml, '192.168.1.50');
+  assert.equal(p.id, 'sonos:RINCON_000E58AABBCC01400');
+  assert.equal(p.name, 'K&üche');
+  assert.equal(p.model, 'Sonos PLAY:1');
+  assert.equal(p.host, '192.168.1.50');
+  assert.equal(parseDeviceDescription('<root/>', 'x'), null);
 });
