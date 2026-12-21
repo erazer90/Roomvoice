@@ -46,6 +46,12 @@ export const config = {
   announceVolume: num(env.ANNOUNCE_VOLUME, opts.announce_volume ?? 45),
   // Lautsprecher warten auf eine feste Datenmenge, bevor sie spielen. Hohe Bitrate = Puffer schneller voll = weniger Verzögerung.
   bitrateKbps: num(env.BITRATE_KBPS, 320),
+  // Schnelle Wege: Sonos als WAV, Cast über das Echtzeitprotokoll. Klappt das nicht, geht es automatisch per MP3 weiter.
+  fast: env.FAST !== 'off',
+  // So viel Reserve hält ein Cast-Lautsprecher gegen WLAN-Aussetzer vor.
+  castDelayMs: num(env.CAST_DELAY_MS, 200),
+  // So lange darf der schnelle Weg brauchen, bis der Lautsprecher spielt.
+  fastTimeoutMs: num(env.FAST_TIMEOUT_MS, 3000),
   // Gong vor der Durchsage.
   chime: env.CHIME !== 'off' && opts.chime !== false,
   // Wie lange maximal auf die Lautsprecher gewartet wird, bevor "live" geht.

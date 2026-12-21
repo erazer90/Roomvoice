@@ -1,6 +1,6 @@
 {
   "name": "roomvoice",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Live-Durchsagen aus dem Heimnetz direkt auf Sonos (UPnP) und Google Nest (Cast). Ohne Aufnahme, ohne Cloud.",
   "type": "module",
   "main": "src/server.js",
@@ -14,6 +14,7 @@
   "license": "MIT",
   "dependencies": {
     "multicast-dns": "^7.2.5",
+    "opusscript": "^0.1.1",
     "ws": "^8.18.0"
   }
 }

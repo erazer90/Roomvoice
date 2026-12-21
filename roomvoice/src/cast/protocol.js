@@ -109,6 +109,9 @@ export const NS = {
   heartbeat: 'urn:x-cast:com.google.cast.tp.heartbeat',
   receiver: 'urn:x-cast:com.google.cast.receiver',
   media: 'urn:x-cast:com.google.cast.media',
+  webrtc: 'urn:x-cast:com.google.cast.webrtc',
 };
 
 export const DEFAULT_MEDIA_RECEIVER = 'CC1AD845';
+// Empfänger für Echtzeit-Audio (Cast Streaming), auf reinen Lautsprechern vorinstalliert.
+export const AUDIO_STREAMING_RECEIVER = '85CDB22F';

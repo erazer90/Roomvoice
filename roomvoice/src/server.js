@@ -11,6 +11,7 @@ import { localIPv4s, localIpFor, normalizeIp, primaryIPv4 } from './net.js';
 import { ensureCertificates } from './certs.js';
 import { DeviceRegistry } from './devices.js';
 import { Announcer } from './announcer.js';
+import { WAV_LENGTH } from './audio.js';
 
 const log = logger('server');
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
@@ -38,27 +39,26 @@ export async function createApp(cfg = config, deps = {}) {
 
   // ---------- Lautsprecher-Stream (HTTP) ----------
   function handleStream(req, res) {
-    const m = req.url.match(/^\/stream\/([a-f0-9]+)\.mp3/);
+    const m = req.url.match(/^\/stream\/([a-f0-9]+)\.(mp3|wav)/);
     const stream = m && announcer.stream(m[1]);
-    if (!stream) {
+    const format = m?.[2];
+    if (!stream?.open(format)) {
       res.writeHead(404, { Connection: 'close' }).end();
       return;
     }
     // Wie ein Internetradio: ohne Chunked-Encoding, Ende = Verbindungsende. Das verträgt Sonos am besten.
     res.useChunkedEncodingByDefault = false;
     res.writeHead(200, {
-      'Content-Type': 'audio/mpeg',
+      ...(format === 'wav' ? { 'Content-Type': 'audio/wav', 'Content-Length': WAV_LENGTH } : { 'Content-Type': 'audio/mpeg', 'icy-name': 'Roomvoice Durchsage', 'icy-br': String(cfg.bitrateKbps) }),
       'Cache-Control': 'no-cache, no-store',
       Connection: 'close',
       'Access-Control-Allow-Origin': '*',
-      'icy-name': 'Roomvoice Durchsage',
-      'icy-br': String(cfg.bitrateKbps),
     });
     if (req.method === 'HEAD') return res.end();
     res.socket?.setNoDelay(true);
     const remote = normalizeIp(req.socket.remoteAddress);
-    log.info(`Stream ${m[1]} abgeholt von ${remote} (${req.headers['user-agent'] || '?'})`);
-    if (!stream.attach(res, remote)) res.end();
+    log.info(`Stream ${m[1]} (${format}) abgeholt von ${remote} (${req.headers['user-agent'] || '?'})`);
+    if (!stream.attach(res, remote, format)) res.end();
   }
 
   // ---------- UI + API ----------

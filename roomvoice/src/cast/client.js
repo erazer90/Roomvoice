@@ -1,7 +1,11 @@
 // Direkte Cast-Verbindung (TLS, Port 8009) zu Nest/Google-Home-Lautsprechern und Lautsprechergruppen.
 import tls from 'node:tls';
 import { EventEmitter } from 'node:events';
-import { DEFAULT_MEDIA_RECEIVER, FrameReader, NS, encodeMessage } from './protocol.js';
+import { randomInt } from 'node:crypto';
+import { config } from '../config.js';
+import { fastPath } from '../fastpath.js';
+import { CastAudioSender, buildOffer } from './streaming.js';
+import { AUDIO_STREAMING_RECEIVER, DEFAULT_MEDIA_RECEIVER, FrameReader, NS, encodeMessage } from './protocol.js';
 import { logger } from '../log.js';
 
 const log = logger('cast');
@@ -108,18 +112,18 @@ export class CastClient extends EventEmitter {
     return this.request(NS.receiver, 'receiver-0', { type: 'SET_VOLUME', volume });
   }
 
-  // Startet den Default Media Receiver und wartet, bis er läuft.
-  async launchDefaultReceiver() {
-    const r = await this.request(NS.receiver, 'receiver-0', { type: 'LAUNCH', appId: DEFAULT_MEDIA_RECEIVER });
-    let app = r.status?.applications?.find((a) => a.appId === DEFAULT_MEDIA_RECEIVER);
+  // Startet eine Empfänger-App und wartet, bis sie läuft.
+  async launch(appId, timeoutMs = this.timeoutMs) {
+    const r = await this.request(NS.receiver, 'receiver-0', { type: 'LAUNCH', appId });
+    let app = r.status?.applications?.find((a) => a.appId === appId && a.transportId);
     if (!app) {
       app = await new Promise((resolve, reject) => {
         const t = setTimeout(() => {
           this.off('message', on);
-          reject(new Error('Default Media Receiver startet nicht'));
-        }, this.timeoutMs);
+          reject(new Error(`Empfänger-App ${appId} startet nicht`));
+        }, timeoutMs);
         const on = (m) => {
-          const a = m.data?.status?.applications?.find((x) => x.appId === DEFAULT_MEDIA_RECEIVER);
+          const a = m.data?.status?.applications?.find((x) => x.appId === appId && x.transportId);
           if (a) {
             clearTimeout(t);
             this.off('message', on);
@@ -131,6 +135,32 @@ export class CastClient extends EventEmitter {
     }
     this.#open(app.transportId);
     return app;
+  }
+
+  // Handelt eine Echtzeit-Übertragung aus. Antwort kommt ohne requestId, zugeordnet wird über seqNum.
+  offer(transportId, payload, timeoutMs = 3000) {
+    return new Promise((resolve, reject) => {
+      const done = (fn, v) => {
+        clearTimeout(timer);
+        this.off('message', on);
+        this.off('close', gone);
+        fn(v);
+      };
+      const timer = setTimeout(() => done(reject, new Error('keine Antwort auf das Echtzeit-Angebot')), timeoutMs);
+      const gone = () => done(reject, new Error('Verbindung geschlossen'));
+      const on = (m) => {
+        const d = m.data;
+        if (m.namespace !== NS.webrtc || d?.type !== 'ANSWER' || (d.seqNum !== undefined && d.seqNum !== payload.seqNum)) return;
+        const port = d.answer?.udpPort;
+        if (d.result !== 'ok' || !(port > 0 && port < 65536) || !d.answer.sendIndexes?.includes(0)) {
+          return done(reject, new Error(`Echtzeit-Angebot abgelehnt${d.error?.description ? `: ${d.error.description}` : ''}`));
+        }
+        done(resolve, d.answer);
+      };
+      this.on('message', on);
+      this.on('close', gone);
+      this.send(NS.webrtc, transportId, payload);
+    });
   }
 
   load(transportId, { url, title = 'Durchsage' }) {
@@ -162,8 +192,9 @@ export class CastClient extends EventEmitter {
 
 // Steuerung eines Cast-Ziels für eine Durchsage.
 export class CastPlayer {
-  constructor(device) {
+  constructor(device, cfg = config) {
     this.device = device;
+    this.cfg = cfg;
   }
 
   async #client() {
@@ -184,28 +215,56 @@ export class CastPlayer {
     return this.snap;
   }
 
-  async play(streamUrl, volume) {
+  async play({ url, volume, stream }) {
     const c = await this.#client();
     await c.setVolume({ level: Math.max(0, Math.min(1, volume / 100)) });
     if (this.snap?.muted) await c.setVolume({ muted: false });
-    const app = await c.launchDefaultReceiver();
+    // Geräte mit Bildschirm brauchen einen anderen Empfänger und bleiben beim MP3-Weg.
+    if (this.cfg.fast && stream && !this.device.isVideo && fastPath.allowed(this.device.id)) {
+      try {
+        return await this.#playRealtime(c, stream);
+      } catch (err) {
+        this.sender?.close();
+        this.sender = null;
+        if (stream.ended) return { ended: true };
+        log.warn(`${this.device.name}: Echtzeit geht nicht (${err.message}), weiter mit MP3`);
+        fastPath.block(this.device.id);
+      }
+    }
+    this.mode = 'mp3';
+    const app = await c.launch(DEFAULT_MEDIA_RECEIVER);
     this.sessionId = app.sessionId;
     this.mediaState = 'waiting';
     c.on('message', (m) => {
       const st = m.namespace === NS.media && m.data?.status?.[0]?.playerState;
       if (st) this.mediaState = st === 'PLAYING' ? 'playing' : st === 'IDLE' ? 'stopped' : 'waiting';
     });
-    await c.load(app.transportId, { url: streamUrl });
+    await c.load(app.transportId, { url: `${url}.mp3` });
+    return { ready: false };
+  }
+
+  async #playRealtime(c, stream) {
+    const app = await c.launch(AUDIO_STREAMING_RECEIVER, 5000);
+    this.sessionId = app.sessionId;
+    const { offer, session } = buildOffer({ seqNum: randomInt(1, 1e6), targetDelayMs: this.cfg.castDelayMs });
+    const answer = await c.offer(app.transportId, offer);
+    const t0 = Date.now();
+    this.sender = new CastAudioSender({ host: this.device.host, port: answer.udpPort, ...session });
+    await this.sender.start(stream);
+    return { ready: true, delayMs: Date.now() - t0, mode: 'Echtzeit' };
   }
 
   // 'playing' | 'waiting' (puffert) | 'stopped'. Cast meldet Änderungen von selbst.
   async playState() {
+    if (this.sender) return this.sender.done ? 'stopped' : 'playing';
     return this.mediaState || 'waiting';
   }
 
   async restore() {
     const warnings = [];
     const c = this.client;
+    if (this.sender?.stats) log.info(`${this.device.name}: ${this.sender.summary()}`);
+    this.sender?.close();
     if (!c) return warnings;
     try {
       if (this.sessionId) await c.stopApp(this.sessionId);
@@ -227,6 +286,7 @@ export class CastPlayer {
   }
 
   dispose() {
+    this.sender?.close();
     this.client?.close();
     this.client = null;
   }

@@ -5,7 +5,8 @@ import { buildEnvelope, parseResponse, xmlEscape } from '../src/sonos/soap.js';
 import { parseZoneGroupState, parseDeviceDescription } from '../src/sonos/discovery.js';
 import { toSonosUri } from '../src/sonos/player.js';
 import { resolveRecords } from '../src/cast/discovery.js';
-import { JitterBuffer, makeChime } from '../src/audio.js';
+import { JitterBuffer, makeChime, wavHeader } from '../src/audio.js';
+import { cryptFrame, rtpPacket, senderReport, parseFeedback } from '../src/cast/streaming.js';
 
 test('Cast: Nachricht kodieren und dekodieren', () => {
   const payload = { type: 'LOAD', requestId: 7, media: { contentId: 'http://x/ä.mp3' } };
@@ -116,4 +117,32 @@ test('Sonos S1: Gerätebeschreibung als Fallback', () => {
   assert.equal(p.model, 'Sonos PLAY:1');
   assert.equal(p.host, '192.168.1.50');
   assert.equal(parseDeviceDescription('<root/>', 'x'), null);
+});
+
+// Prüfwerte aus Nerahikada/chromecast-sink (MIT), dort gegen einen echten Nest Mini bestätigt.
+test('Cast-Echtzeit: RTP, RTCP und Verschlüsselung byte-genau', () => {
+  const pkt = rtpPacket({ frameId: 5, timestamp: 5 * 480, ssrc: 0xdeadbeef, payload: Buffer.from('payload') });
+  assert.equal(pkt.toString('hex'), '80ff000500000960deadbeefc00500000000057061796c6f6164');
+  const pkt300 = rtpPacket({ frameId: 300, timestamp: 300 * 480, ssrc: 0xdeadbeef, payload: Buffer.from('xy') });
+  assert.equal(pkt300.toString('hex'), '80ff012c00023280deadbeefc02c000000002c7879');
+  const key = Buffer.from('000102030405060708090a0b0c0d0e0f', 'hex');
+  const mask = Buffer.from('f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff', 'hex');
+  const enc = (id) => cryptFrame(key, mask, id, Buffer.from('0123456789abcdef')).toString('hex');
+  assert.equal(enc(0), '5696f5db0067077faf68bf655072c8cb');
+  assert.equal(enc(5), '32f6787cc44c4201f466acc715997af9');
+  assert.equal(enc(256), 'da4c3a84b5565c4161b5d95ebcffa2d4');
+  const sr = senderReport({ ssrc: 0xdeadbeef, timeMs: (0xcd408152 - 2208988800) * 1000 + 500, timestamp: 0x5a6ae, packets: 0x3039, octets: 0xf1206 });
+  assert.equal(sr.toString('hex'), '80c80006deadbeefcd408152800000000005a6ae00003039000f1206');
+  const fb = Buffer.from('80cf000100000001' + '8fce0005' + '00000001' + 'deadbeef' + '43415354' + '07' + '01' + '00c8' + '09ffff00', 'hex');
+  assert.deepEqual(parseFeedback(fb, 0xdeadbeef), { checkpoint: 7, delayMs: 200, lost: [9] });
+  assert.equal(parseFeedback(fb, 1), null);
+});
+
+test('WAV-Kopf: 48 kHz, stereo, 16 Bit', () => {
+  const h = wavHeader();
+  assert.equal(h.length, 44);
+  assert.equal(h.toString('latin1', 0, 4) + h.toString('latin1', 8, 16), 'RIFFWAVEfmt ');
+  assert.equal(h.readUInt16LE(22), 2);
+  assert.equal(h.readUInt32LE(24), 48000);
+  assert.equal(h.readUInt32LE(28), 192000);
 });

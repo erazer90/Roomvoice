@@ -20,7 +20,7 @@ export class Announcer extends EventEmitter {
     this.registry = registry;
     this.streamBaseFor = streamBaseFor; // Gerät -> z. B. http://192.168.1.5:8080
     this.cfg = cfg;
-    this.makePlayer = makePlayer || ((d) => (d.kind === 'sonos' ? new SonosPlayer(d) : new CastPlayer(d)));
+    this.makePlayer = makePlayer || ((d) => (d.kind === 'sonos' ? new SonosPlayer(d, cfg) : new CastPlayer(d, cfg)));
     this.session = null;
   }
 
@@ -69,11 +69,13 @@ export class Announcer extends EventEmitter {
     log.info(`Durchsage ${id} an ${devices.map((d) => d.name).join(', ')}`);
 
     stream.on('error', (err) => this.#abort(s, `Audio-Encoder: ${err.message}`));
-    stream.on('listener', (ip) => {
+    stream.on('listener', (ip, format) => {
+      // Der schnelle Weg meldet sich selbst bereit, sobald der Lautsprecher wirklich spielt.
+      if (format !== 'mp3') return;
       let changed = false;
       for (const t of s.targets) {
         // Sonos holt den Stream oft schon, bevor der Play-Aufruf zurückkommt.
-        if (t.device.host === ip && (t.status === 'playing' || t.status === 'prepare')) {
+        if (t.device.host === ip && t.player.mode === 'mp3' && (t.status === 'playing' || t.status === 'prepare')) {
           t.status = 'connected';
           changed = true;
         }
@@ -91,9 +93,16 @@ export class Announcer extends EventEmitter {
           await t.player.snapshot();
           t.snapshotted = true;
           if (s.state === 'ending' || this.session !== s) return;
-          await t.player.play(`${await this.streamBaseFor(t.device)}/stream/${id}.mp3`, vol);
+          const r = await t.player.play({ url: `${await this.streamBaseFor(t.device)}/stream/${id}`, volume: vol, stream });
+          // Losgelassen, bevor der Lautsprecher so weit war: nichts abzuwarten.
+          if (r?.ended) return;
           t.playAt = Date.now();
-          if (t.status === 'prepare') t.status = 'playing';
+          if (r?.ready) {
+            t.status = 'connected';
+            t.playState = 'playing';
+            t.playDelay = r.delayMs;
+            log.info(`${t.device.name}: spielt nach ${(r.delayMs / 1000).toFixed(1)} s (${r.mode})`);
+          } else if (t.status === 'prepare') t.status = 'playing';
           this.#watch(s, t);
         } catch (err) {
           t.status = 'error';
@@ -101,6 +110,7 @@ export class Announcer extends EventEmitter {
           log.warn(`${t.device.name}: ${t.error}`);
         }
         this.#emit();
+        this.#checkReady(s);
       }),
     );
     await s.started;
@@ -119,7 +129,7 @@ export class Announcer extends EventEmitter {
       t.playState = await t.player.playState().catch(() => t.playState);
       if (t.playState === 'playing' && t.playDelay === undefined) {
         t.playDelay = Date.now() - t.playAt;
-        log.info(`${t.device.name}: spielt nach ${(t.playDelay / 1000).toFixed(1)} s Puffer`);
+        log.info(`${t.device.name}: spielt nach ${(t.playDelay / 1000).toFixed(1)} s (MP3)`);
       }
       await sleep(300);
     }
@@ -133,6 +143,7 @@ export class Announcer extends EventEmitter {
       if (t.playDelay === undefined ? waited > this.cfg.startGraceMs : t.playState === 'stopped' || waited > t.playDelay + this.cfg.tailMs) break;
       await sleep(100);
     }
+    if (t.playState === 'stopped') log.info(`${t.device.name}: fertig ${((Date.now() - endedAt) / 1000).toFixed(1)} s nach dem Loslassen`);
     t.drained = true;
   }
 
@@ -224,7 +235,7 @@ export class Announcer extends EventEmitter {
     s.stream.kill();
     const summary = this.publicState();
     summary.state = 'done';
-    log.info(`Durchsage ${s.id} beendet, ${Math.round(s.stream.bytesOut / 1024)} KB gesendet`);
+    log.info(`Durchsage ${s.id} beendet`);
     if (this.session === s) this.session = null;
     this.emit('update', summary);
     this.#emit();

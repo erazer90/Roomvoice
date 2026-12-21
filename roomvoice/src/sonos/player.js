@@ -1,5 +1,7 @@
 // Sonos-Ansteuerung: Zustand sichern, Durchsage-Stream abspielen, Zustand wiederherstellen.
 import { soap, xmlEscape } from './soap.js';
+import { config } from '../config.js';
+import { fastPath } from '../fastpath.js';
 import { logger } from '../log.js';
 
 const log = logger('sonos');
@@ -14,11 +16,21 @@ export const announcementDidl = (title = 'Durchsage') =>
 // http://host:port/pfad -> x-rincon-mp3radio://host:port/pfad (Sonos behandelt das als Live-Radio).
 export const toSonosUri = (httpUrl) => httpUrl.replace(/^https?:\/\//, 'x-rincon-mp3radio://');
 
+// WAV als normaler Titel: Sonos puffert dann nur Bruchteile einer Sekunde statt mehrerer wie beim Radio.
+export const wavDidl = (url, title = 'Durchsage') =>
+  '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" ' +
+  'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="1" parentID="0" restricted="1">' +
+  `<dc:title>${xmlEscape(title)}</dc:title>` +
+  `<res protocolInfo="http-get:*:audio/wav:*" sampleFrequency="48000" bitsPerSample="16" nrAudioChannels="2">${xmlEscape(url)}</res>` +
+  '<upnp:class>object.item.audioItem.musicTrack</upnp:class></item></DIDL-Lite>';
+
 const I = { InstanceID: 0 };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class SonosPlayer {
-  constructor(device) {
+  constructor(device, cfg = config) {
     this.device = device;
+    this.cfg = cfg;
     this.host = `${device.host}:${device.port || 1400}`;
   }
 
@@ -43,18 +55,36 @@ export class SonosPlayer {
     return this.snap;
   }
 
-  async play(streamUrl, volume) {
+  async play({ url, volume, stream }) {
     // Gruppenmitglied? Dann zuerst aus der Gruppe lösen, sonst lehnt Sonos SetAVTransportURI ab.
     if (this.snap?.uri.startsWith('x-rincon:')) {
       await soap(this.host, 'AVTransport', 'BecomeCoordinatorOfStandaloneGroup', I);
     }
     await soap(this.host, 'RenderingControl', 'SetMute', { ...I, Channel: 'Master', DesiredMute: 0 });
     await soap(this.host, 'RenderingControl', 'SetVolume', { ...I, Channel: 'Master', DesiredVolume: clampVol(volume) });
-    await soap(this.host, 'AVTransport', 'SetAVTransportURI', {
-      ...I,
-      CurrentURI: toSonosUri(streamUrl),
-      CurrentURIMetaData: announcementDidl(),
-    });
+    if (this.cfg.fast && fastPath.allowed(this.device.id)) {
+      const t0 = Date.now();
+      try {
+        await this.#load(`${url}.wav`, wavDidl(`${url}.wav`));
+        while (Date.now() - t0 < this.cfg.fastTimeoutMs) {
+          if ((await this.playState()) === 'playing') return { ready: true, delayMs: Date.now() - t0, mode: 'WAV' };
+          if (stream?.ended) return { ended: true };
+          await sleep(100);
+        }
+        throw new Error(`spielt nach ${this.cfg.fastTimeoutMs} ms noch nicht`);
+      } catch (err) {
+        log.warn(`${this.device.name}: WAV geht nicht (${err.message}), weiter mit MP3`);
+        fastPath.block(this.device.id);
+      }
+    }
+    if (stream?.ended) return { ended: true };
+    this.mode = 'mp3';
+    await this.#load(toSonosUri(`${url}.mp3`), announcementDidl());
+    return { ready: false };
+  }
+
+  async #load(uri, meta) {
+    await soap(this.host, 'AVTransport', 'SetAVTransportURI', { ...I, CurrentURI: uri, CurrentURIMetaData: meta });
     await soap(this.host, 'AVTransport', 'Play', { ...I, Speed: 1 });
   }
 

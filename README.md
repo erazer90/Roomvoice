@@ -4,17 +4,17 @@ Live-Durchsagen vom Handy auf **Sonos** und **Google Nest / Cast**, direkt im He
 Es gibt keine Cloud, keine Aufnahme und keine Sprachassistenten. Du hältst den Knopf, sprichst, und es kommt aus den Lautsprechern.
 
 ```
-Handy (Browser/PWA) ──WebSocket (PCM)──▶ Roomvoice-Server ──ffmpeg──▶ MP3-Livestream (HTTP)
-                                              │                         ▲          ▲
-                                              ├── UPnP/SOAP :1400 ──▶ Sonos ──────┘          │
-                                              └── Cast v2 TLS :8009 ─▶ Nest/Google Home ─────┘
+Handy (Browser/PWA) ──WebSocket (PCM)──▶ Roomvoice-Server
+                                           ├── UPnP/SOAP :1400 + WAV über HTTP ─────▶ Sonos
+                                           ├── Cast v2 TLS :8009 + Opus/RTP (UDP) ──▶ Nest / Google Home
+                                           └── Rückfall: MP3 über HTTP ─────────────▶ beide, TV-Geräte immer
 ```
 
 ## Was du erwarten kannst
 
 | | |
 |---|---|
-| **Verzögerung** | Server rund 170 ms (gemessen). Sonos und Cast puffern Live-Streams zusätzlich, das ergibt **erfahrungsgemäß 1,5 bis 4 s Gesamtverzögerung**. Das ist eine Grenze der Geräte, keine Software-Bremse. |
+| **Verzögerung** | Server rund 0,1 s (gemessen). Dazu kommt der Puffer im Lautsprecher: Nest/Cast-Audio 0,2 s über das Echtzeitprotokoll, Sonos per WAV Bruchteile einer Sekunde, je nach Modell und Firmware. Klappt der schnelle Weg nicht, schaltet Roomvoice für diesen Lautsprecher eine Stunde lang auf MP3 um. Das kostet beim Sonos rund 4 s. Das Log zeigt, welcher Weg läuft. |
 | **Synchronität** | Sonos und Nest laufen **nicht synchron** zueinander. Beide im selben Raum ergeben ein Echo. Innerhalb einer Sonos-Gruppe oder einer Cast-Lautsprechergruppe läuft es synchron. |
 | **Ablauf** | Taste drücken → „Verbinde…“ (Lautsprecher holen den Stream) → Gong → **LIVE** → loslassen → Lautsprecher spielen aus → vorheriger Zustand wird wiederhergestellt. |
 | **Aufnahme** | Keine. Audio liegt nur im Arbeitsspeicher, maximal 0,5 s Rückpuffer pro Durchsage, und wird nie auf Datenträger geschrieben. |
@@ -97,7 +97,9 @@ Wer schon ein eigenes Zertifikat oder einen Reverse Proxy hat: `TLS_CERT`/`TLS_K
 | `HTTPS_PORT` / `HTTP_PORT` | 8443 / 8080 | Bedienung / Stream für Lautsprecher. |
 | `ANNOUNCE_VOLUME` | 45 | Standard-Durchsagelautstärke (0–100). Pro Handy änderbar. |
 | `CHIME` | on | `off` schaltet den Gong ab. |
-| `BITRATE_KBPS` | 320 | MP3-Bitrate (mono). Hoch, weil die Lautsprecher dann schneller anfangen. |
+| `FAST` | on | `off` schaltet die schnellen Wege ab, alles läuft per MP3. |
+| `CAST_DELAY_MS` | 200 | Puffer im Nest. Höher bei Aussetzern im WLAN. |
+| `BITRATE_KBPS` | 320 | MP3-Bitrate (mono) im Rückfallweg. Hoch, weil die Lautsprecher dann schneller anfangen. |
 | `CONNECT_TIMEOUT_MS` | 5000 | So lange wird höchstens auf die Lautsprecher gewartet. |
 | `TAIL_MS` | 1500 | Reserve nach dem Loslassen, zusätzlich zum gemessenen Gerätepuffer. |
 | `MAX_SESSION_MS` | 180000 | Sicherheitsabschaltung. |
@@ -118,6 +120,7 @@ Kommen neue Hostnamen hinzu, die nicht unter die Heimnetz-Domains fallen: `data/
 | Log: „Topologie nicht verfügbar“ | Ältere Firmware. Roomvoice findet die Räume trotzdem, zeigt aber keine Gruppeninfo an. |
 | Lautsprecher bleibt bei „puffert“ | Gerät erreicht `http://ADVERTISE_IP:8080` nicht. IP prüfen, Firewall auf dem Server prüfen. |
 | Satzanfang fehlt | Erst bei **LIVE** sprechen. Gong ggf. anlassen, er überbrückt das Anlaufen. |
+| Knackser oder Aussetzer am Nest | WLAN zu schwach für 0,2 s Puffer. `CAST_DELAY_MS` auf 400 setzen. |
 | Satzende fehlt | `TAIL_MS` erhöhen. |
 | Mikrofon gesperrt | Seite nicht über HTTPS geöffnet oder CA nicht vertraut. |
 
@@ -130,4 +133,4 @@ npm test          # Unit-Tests + End-to-End mit simuliertem Sonos (SOAP) und sim
 LOG_LEVEL=debug npm start
 ```
 
-Aufbau (unter `roomvoice/`): `src/audio.js` (Echtzeittakt, Jitterpuffer, ffmpeg), `src/announcer.js` (Ablauf einer Durchsage), `src/sonos/*` (UPnP), `src/cast/*` (Cast-v2-Protokoll ohne Fremdbibliothek), `public/*` (PWA).
+Aufbau (unter `roomvoice/`): `src/audio.js` (Echtzeittakt, Jitterpuffer, WAV, ffmpeg), `src/announcer.js` (Ablauf einer Durchsage), `src/sonos/*` (UPnP), `src/cast/*` (Cast-v2-Protokoll und Echtzeit-Audio, Opus über `opusscript`), `public/*` (PWA).

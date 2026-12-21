@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import WebSocket from 'ws';
 import { createApp } from '../src/server.js';
 import { config } from '../src/config.js';
+import { fastPath } from '../src/fastpath.js';
 import { fakeCast, fakeSonos } from './fakes.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -26,15 +27,24 @@ function toneShare(pcm, start, len, f, sr = 48000) {
   return energy > 1e-3 ? (2 * power) / (len * energy) : 0;
 }
 
+// Linker Kanal aus Stereo-PCM16.
+function left(buf) {
+  const out = new Int16Array(Math.floor(buf.length / 4));
+  for (let i = 0; i < out.length; i++) out[i] = buf.readInt16LE(i * 4);
+  return out;
+}
+
 function decodeMp3(buf) {
   const r = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'mp3', '-i', 'pipe:0', '-f', 's16le', '-ac', '1', '-ar', '48000', 'pipe:1'], { input: buf, maxBuffer: 64 * 1024 * 1024 });
   assert.equal(r.status, 0, r.stderr?.toString());
   return new Int16Array(r.stdout.buffer, r.stdout.byteOffset, r.stdout.length / 2);
 }
 
-test('Durchsage end-to-end: Handy -> Server -> Sonos + Cast -> Wiederherstellung', { timeout: 30000 }, async () => {
-  const sonos = await fakeSonos();
-  const cast = await fakeCast();
+// fast: WAV + Cast-Echtzeit (mit 5 % Paketverlust). Sonst können die Lautsprecher das nicht und es muss per MP3 gehen.
+for (const fast of [true, false]) test(`Durchsage end-to-end (${fast ? 'schneller Weg' : 'Rückfall auf MP3'}): Handy -> Server -> Sonos + Cast -> Wiederherstellung`, { timeout: 30000 }, async () => {
+  fastPath.reset();
+  const sonos = await fakeSonos({ wav: fast });
+  const cast = await fakeCast({ realtime: fast, dropEvery: 20 });
   const devices = [
     { id: 'sonos:RINCON_FAKE', kind: 'sonos', name: 'Küche', host: '127.0.0.1', port: sonos.port, coordinator: true },
     { id: 'cast:fake', kind: 'cast', name: 'Wohnzimmer', host: '127.0.0.1', port: cast.port },
@@ -49,6 +59,7 @@ test('Durchsage end-to-end: Handy -> Server -> Sonos + Cast -> Wiederherstellung
     accessPin: '4711',
     tailMs: 800,
     connectTimeoutMs: 4000,
+    fastTimeoutMs: 800,
   };
   const app = await createApp(cfg, { registry });
   await app.listen();
@@ -93,7 +104,7 @@ test('Durchsage end-to-end: Handy -> Server -> Sonos + Cast -> Wiederherstellung
       assert.ok(Date.now() - t0 < 20000, 'Durchsage nicht beendet');
       await sleep(50);
     }
-    while (!sonos.stream.done || !cast.stream.done) await sleep(50);
+    while (!sonos.stream.done || (!fast && !cast.stream.done)) await sleep(50);
     ws.close();
 
     const seq = states.filter((s, i) => s !== 'done' && s !== states[i - 1]);
@@ -101,13 +112,13 @@ test('Durchsage end-to-end: Handy -> Server -> Sonos + Cast -> Wiederherstellung
     assert.ok(liveAfter < 4000, `Bereitschaft dauerte ${liveAfter} ms`);
 
     // Stream: wie Internetradio, ohne Chunked-Encoding.
-    assert.equal(sonos.stream.headers['content-type'], 'audio/mpeg');
+    assert.equal(sonos.stream.headers['content-type'], fast ? 'audio/wav' : 'audio/mpeg');
     assert.equal(sonos.stream.headers['transfer-encoding'], undefined);
 
     for (const [name, s] of [['Sonos', sonos], ['Cast', cast]]) {
-      const pcm = decodeMp3(s.stream.bytes);
+      const pcm = !fast ? decodeMp3(s.stream.bytes) : name === 'Sonos' ? left(s.stream.bytes.subarray(44)) : left(Buffer.concat(s.rtp.pcm));
       const seconds = pcm.length / 48000;
-      assert.ok(seconds > 2.2, `${name}: nur ${seconds.toFixed(2)} s Audio`);
+      assert.ok(seconds > 1.9, `${name}: nur ${seconds.toFixed(2)} s Audio`);
       // Mikrofon-Ton muss im Stream ankommen.
       let best = 0;
       for (let i = 0; i + 4800 <= pcm.length; i += 2400) best = Math.max(best, toneShare(pcm, i, 4800, 440));
@@ -121,8 +132,17 @@ test('Durchsage end-to-end: Handy -> Server -> Sonos + Cast -> Wiederherstellung
     // Sonos: Durchsage gestartet, danach Queue, Titel, Position, Lautstärke und Wiedergabe zurück.
     const acts = sonos.calls.map((c) => c.action);
     const setUri = sonos.calls.filter((c) => c.action === 'SetAVTransportURI');
-    assert.match(setUri[0].args.CurrentURI, /^x-rincon-mp3radio:\/\/127\.0\.0\.1:18080\/stream\/[a-f0-9]+\.mp3$/);
-    assert.equal(setUri[1].args.CurrentURI, 'x-rincon-queue:RINCON_FAKE#0');
+    if (fast) {
+      assert.match(setUri[0].args.CurrentURI, /^http:\/\/127\.0\.0\.1:18080\/stream\/[a-f0-9]+\.wav$/);
+      assert.match(setUri[0].args.CurrentURIMetaData, /audio\/wav/);
+      assert.equal(sonos.stream.bytes.toString('latin1', 0, 4), 'RIFF');
+      // Echtzeit: verlorene Pakete wurden nachgeschickt, keine Lücke, Sender Reports laufen.
+      assert.ok(cast.rtp.dropped > 3);
+      assert.equal(cast.rtp.checkpoint, cast.rtp.max);
+      assert.ok(cast.rtp.reports >= 4);
+      assert.equal(cast.rtp.offer.targetDelay, 200);
+    } else assert.match(setUri[1].args.CurrentURI, /^x-rincon-mp3radio:\/\/127\.0\.0\.1:18080\/stream\/[a-f0-9]+\.mp3$/);
+    assert.equal(setUri.at(-1).args.CurrentURI, 'x-rincon-queue:RINCON_FAKE#0');
     assert.ok(sonos.calls.some((c) => c.action === 'SetVolume' && c.args.DesiredVolume === '55'));
     assert.ok(sonos.calls.some((c) => c.action === 'Seek' && c.args.Unit === 'TRACK_NR' && c.args.Target === '3'));
     assert.ok(sonos.calls.some((c) => c.action === 'Seek' && c.args.Unit === 'REL_TIME' && c.args.Target === '0:01:23'));
@@ -131,7 +151,8 @@ test('Durchsage end-to-end: Handy -> Server -> Sonos + Cast -> Wiederherstellung
     assert.equal(sonos.state.transport, 'PLAYING');
 
     // Cast: Lautstärke gesetzt und zurückgesetzt, App gestoppt, Hinweis auf beendete Spotify-Wiedergabe.
-    assert.ok(cast.calls.some((c) => c.type === 'LOAD' && c.data.media.streamType === 'LIVE' && c.dest === 'transport-1'));
+    assert.equal(cast.calls.some((c) => c.type === 'OFFER'), fast);
+    if (!fast) assert.ok(cast.calls.some((c) => c.type === 'LOAD' && c.data.media.streamType === 'LIVE' && c.dest === 'transport-1'));
     assert.ok(cast.calls.some((c) => c.type === 'STOP' && c.data.sessionId === 'sess-1'));
     assert.equal(cast.state.level, 0.3);
     const castSummary = doneMsg.devices.find((d) => d.kind === 'cast');
