@@ -87,7 +87,7 @@ export function fakeCast() {
       }
       if (m.namespace === NS.media && d.type === 'LOAD') {
         slurp(d.media.contentId, stream);
-        return reply(m, { type: 'MEDIA_STATUS', requestId: d.requestId, status: [{ playerState: 'BUFFERING' }] });
+        return reply(m, { type: 'MEDIA_STATUS', requestId: d.requestId, status: [{ playerState: 'PLAYING' }] });
       }
     });
     sock.on('data', (c) => reader.push(c));

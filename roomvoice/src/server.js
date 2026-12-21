@@ -57,7 +57,7 @@ export async function createApp(cfg = config, deps = {}) {
     if (req.method === 'HEAD') return res.end();
     res.socket?.setNoDelay(true);
     const remote = normalizeIp(req.socket.remoteAddress);
-    log.debug(`Stream ${m[1]} abgeholt von ${remote} (${req.headers['user-agent'] || '?'})`);
+    log.info(`Stream ${m[1]} abgeholt von ${remote} (${req.headers['user-agent'] || '?'})`);
     if (!stream.attach(res, remote)) res.end();
   }
 
@@ -271,7 +271,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     log.info('Beende…');
     if (app.announcer.busy) {
       app.announcer.stop(null, 'Server wird beendet');
-      const deadline = Date.now() + app.announcer.cfg.tailMs + 8000;
+      const deadline = Date.now() + app.announcer.cfg.tailMs + 20000;
       while (app.announcer.busy && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
     }
     app.close();

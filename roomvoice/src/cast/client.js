@@ -190,7 +190,17 @@ export class CastPlayer {
     if (this.snap?.muted) await c.setVolume({ muted: false });
     const app = await c.launchDefaultReceiver();
     this.sessionId = app.sessionId;
+    this.mediaState = 'waiting';
+    c.on('message', (m) => {
+      const st = m.namespace === NS.media && m.data?.status?.[0]?.playerState;
+      if (st) this.mediaState = st === 'PLAYING' ? 'playing' : st === 'IDLE' ? 'stopped' : 'waiting';
+    });
     await c.load(app.transportId, { url: streamUrl });
+  }
+
+  // 'playing' | 'waiting' (puffert) | 'stopped'. Cast meldet Änderungen von selbst.
+  async playState() {
+    return this.mediaState || 'waiting';
   }
 
   async restore() {

@@ -44,13 +44,16 @@ export const config = {
 
   // Durchsage-Lautstärke 0–100, wenn der Client keine schickt.
   announceVolume: num(env.ANNOUNCE_VOLUME, opts.announce_volume ?? 45),
-  bitrateKbps: num(env.BITRATE_KBPS, 96),
+  // Lautsprecher warten auf eine feste Datenmenge, bevor sie spielen. Hohe Bitrate = Puffer schneller voll = weniger Verzögerung.
+  bitrateKbps: num(env.BITRATE_KBPS, 320),
   // Gong vor der Durchsage.
   chime: env.CHIME !== 'off' && opts.chime !== false,
   // Wie lange maximal auf die Lautsprecher gewartet wird, bevor "live" geht.
   connectTimeoutMs: num(env.CONNECT_TIMEOUT_MS, 5000),
-  // Nach dem Loslassen: so lange spielen die Lautsprecher ihren Puffer leer, dann wird der vorherige Zustand wiederhergestellt.
-  tailMs: num(env.TAIL_MS, 3500),
+  // Nach dem Loslassen wird gewartet, bis der gemessene Puffer des Lautsprechers leer gespielt ist, plus diese Reserve.
+  tailMs: num(env.TAIL_MS, 1500),
+  // So lange darf ein Lautsprecher nach dem Loslassen brauchen, um überhaupt anzufangen.
+  startGraceMs: num(env.START_GRACE_MS, 10000),
   // Audio, das ein spät verbindender Lautsprecher rückwirkend bekommt.
   backlogMs: num(env.BACKLOG_MS, 500),
   // Sicherheitsabschaltung einer Durchsage.

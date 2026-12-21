@@ -210,3 +210,24 @@ test('Ingress: nur der Supervisor kommt durch, ohne PIN, kein Direktzugriff', { 
     blocked.close();
   }
 });
+
+test('Kurze Durchsage: erst zurücksetzen, wenn ein langsamer Lautsprecher fertig ist', { timeout: 20000 }, async () => {
+  const { Announcer } = await import('../src/announcer.js');
+  const t0 = Date.now();
+  let playAt, restoredAt;
+  // Fängt wie der echte Sonos erst nach 3 s an und spielt dann 2 s.
+  const player = {
+    snapshot: async () => {},
+    play: async () => { playAt = Date.now(); },
+    playState: async () => { const d = Date.now() - playAt; return d < 3000 ? 'waiting' : d < 5000 ? 'playing' : 'stopped'; },
+    restore: async () => { restoredAt = Date.now(); return []; },
+  };
+  const dev = { id: 'x', kind: 'sonos', name: 'Langsam', host: '127.0.0.1' };
+  const a = new Announcer({ registry: { get: () => dev }, streamBaseFor: async () => 'http://x', cfg: { ...config, connectTimeoutMs: 200, chime: false, tailMs: 3000 }, makePlayer: () => player });
+  a.start({ targetIds: ['x'], owner: 'o' });
+  await sleep(1000);
+  a.stop('o');
+  while (a.busy) await sleep(50);
+  assert.ok(restoredAt - playAt >= 4900, `zu früh gestoppt: ${restoredAt - playAt} ms`);
+  assert.ok(Date.now() - t0 < 8000);
+});

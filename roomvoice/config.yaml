@@ -1,5 +1,5 @@
 name: Roomvoice
-version: "0.2.0"
+version: "0.2.1"
 slug: roomvoice
 description: Live-Durchsagen vom Handy auf Sonos und Google Nest, ohne Aufnahme
 url: https://github.com/erazer90/Roomvoice

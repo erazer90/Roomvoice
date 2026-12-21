@@ -33,7 +33,7 @@ export function makeChime() {
 
 // FIFO für PCM-Bytes mit Vorpuffer gegen Netzwerk-Jitter.
 export class JitterBuffer {
-  constructor({ prebufferMs = 60, maxMs = 400 } = {}) {
+  constructor({ prebufferMs = 120, maxMs = 1500 } = {}) {
     this.chunks = [];
     this.length = 0;
     this.prebuffer = bytesForMs(prebufferMs);
@@ -113,6 +113,7 @@ export class AudioStream extends EventEmitter {
     this.ended = false;
     this.closed = false;
     this.bytesOut = 0;
+    this.mic = { packets: 0, peak: 0 };
   }
 
   start() {
@@ -191,7 +192,13 @@ export class AudioStream extends EventEmitter {
   }
 
   pushMic(buf) {
-    if (this.mode === 'mic') this.jitter.push(buf);
+    if (this.mode !== 'mic') return;
+    this.mic.packets++;
+    for (let i = 0; i + 1 < buf.length; i += 2) {
+      const v = Math.abs(buf.readInt16LE(i));
+      if (v > this.mic.peak) this.mic.peak = v;
+    }
+    this.jitter.push(buf);
   }
 
   // Beendet die Sendung nach kurzer Stille, damit das letzte Wort nicht im Encoder hängen bleibt.

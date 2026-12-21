@@ -58,6 +58,12 @@ export class SonosPlayer {
     await soap(this.host, 'AVTransport', 'Play', { ...I, Speed: 1 });
   }
 
+  // 'playing' | 'waiting' (puffert) | 'stopped'
+  async playState() {
+    const { CurrentTransportState: st } = await soap(this.host, 'AVTransport', 'GetTransportInfo', I);
+    return st === 'PLAYING' ? 'playing' : st === 'TRANSITIONING' ? 'waiting' : 'stopped';
+  }
+
   async restore() {
     const s = this.snap;
     const warnings = [];

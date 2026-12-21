@@ -97,9 +97,9 @@ Wer schon ein eigenes Zertifikat oder einen Reverse Proxy hat: `TLS_CERT`/`TLS_K
 | `HTTPS_PORT` / `HTTP_PORT` | 8443 / 8080 | Bedienung / Stream für Lautsprecher. |
 | `ANNOUNCE_VOLUME` | 45 | Standard-Durchsagelautstärke (0–100). Pro Handy änderbar. |
 | `CHIME` | on | `off` schaltet den Gong ab. |
-| `BITRATE_KBPS` | 96 | MP3-Bitrate (mono). |
+| `BITRATE_KBPS` | 320 | MP3-Bitrate (mono). Hoch, weil die Lautsprecher dann schneller anfangen. |
 | `CONNECT_TIMEOUT_MS` | 5000 | So lange wird höchstens auf die Lautsprecher gewartet. |
-| `TAIL_MS` | 3500 | Nach dem Loslassen: Zeit zum Ausspielen des Gerätepuffers. Bei abgeschnittenem Satzende erhöhen. |
+| `TAIL_MS` | 1500 | Reserve nach dem Loslassen, zusätzlich zum gemessenen Gerätepuffer. |
 | `MAX_SESSION_MS` | 180000 | Sicherheitsabschaltung. |
 | `SONOS_HOSTS` | leer | Feste Sonos-IP(s), wenn SSDP nicht durchkommt. Eine reicht. |
 | `CAST_HOSTS` | leer | Feste Cast-Geräte: `Name=IP[:Port]`, kommagetrennt. |

@@ -12,6 +12,7 @@ import { CastPlayer } from './cast/client.js';
 import { logger } from './log.js';
 
 const log = logger('announcer');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class Announcer extends EventEmitter {
   constructor({ registry, streamBaseFor, cfg, makePlayer }) {
@@ -84,14 +85,16 @@ export class Announcer extends EventEmitter {
     s.maxTimer = setTimeout(() => this.stop(owner, 'Maximale Dauer erreicht'), this.cfg.maxSessionMs);
     s.connectTimer = setTimeout(() => this.#goLive(s), this.cfg.connectTimeoutMs);
 
-    await Promise.all(
+    s.started = Promise.all(
       s.targets.map(async (t) => {
         try {
           await t.player.snapshot();
           t.snapshotted = true;
           if (s.state === 'ending' || this.session !== s) return;
           await t.player.play(`${await this.streamBaseFor(t.device)}/stream/${id}.mp3`, vol);
+          t.playAt = Date.now();
           if (t.status === 'prepare') t.status = 'playing';
+          this.#watch(s, t);
         } catch (err) {
           t.status = 'error';
           t.error = err.hint ? `${err.message}. ${err.hint}` : err.message;
@@ -100,6 +103,7 @@ export class Announcer extends EventEmitter {
         this.#emit();
       }),
     );
+    await s.started;
 
     if (this.session !== s) return;
     if (s.targets.every((t) => t.status === 'error')) {
@@ -107,6 +111,43 @@ export class Announcer extends EventEmitter {
       return;
     }
     this.#checkReady(s);
+  }
+
+  // Misst, wie lange der Lautsprecher puffert, bis er wirklich spielt.
+  async #watch(s, t) {
+    while (this.session === s && !t.drained) {
+      t.playState = await t.player.playState().catch(() => t.playState);
+      if (t.playState === 'playing' && t.playDelay === undefined) {
+        t.playDelay = Date.now() - t.playAt;
+        log.info(`${t.device.name}: spielt nach ${(t.playDelay / 1000).toFixed(1)} s Puffer`);
+      }
+      await sleep(300);
+    }
+  }
+
+  // Wartet nach dem Loslassen, bis der Lautsprecher alles ausgespielt hat.
+  async #drain(s, t) {
+    const endedAt = Date.now();
+    while (t.playAt && t.status !== 'error') {
+      const waited = Date.now() - endedAt;
+      if (t.playDelay === undefined ? waited > this.cfg.startGraceMs : t.playState === 'stopped' || waited > t.playDelay + this.cfg.tailMs) break;
+      await sleep(100);
+    }
+    t.drained = true;
+  }
+
+  #checkMic(s) {
+    if (this.session !== s || s.state !== 'live') return;
+    const { packets, peak } = s.stream.mic;
+    if (packets && peak > 100) return;
+    s.message = packets ? 'Das Mikrofon liefert nur Stille.' : 'Vom Mikrofon kommt kein Ton an.';
+    this.#emit();
+  }
+
+  #goMic(s) {
+    s.state = 'live';
+    s.stream.goLive();
+    setTimeout(() => this.#checkMic(s), 2000);
   }
 
   #checkReady(s) {
@@ -125,14 +166,12 @@ export class Announcer extends EventEmitter {
       s.state = 'chime';
       s.stream.once('chimeDone', () => {
         if (this.session !== s || s.state !== 'chime') return;
-        s.state = 'live';
-        s.stream.goLive();
+        this.#goMic(s);
         this.#emit();
       });
       s.stream.playChime();
     } else {
-      s.state = 'live';
-      s.stream.goLive();
+      this.#goMic(s);
     }
     this.#emit();
   }
@@ -151,7 +190,9 @@ export class Announcer extends EventEmitter {
     if (reason) s.message = reason;
     s.stream.finish();
     this.#emit();
-    setTimeout(() => this.#restore(s), this.cfg.tailMs);
+    const { packets, peak } = s.stream.mic;
+    log.info(`Mikrofon: ${packets} Pakete (${(packets / 50).toFixed(1)} s), Spitzenpegel ${Math.round((peak / 32767) * 100)} %`);
+    s.started.then(() => Promise.all(s.targets.map((t) => this.#drain(s, t)))).then(() => this.#restore(s));
   }
 
   #abort(s, message) {
@@ -183,7 +224,7 @@ export class Announcer extends EventEmitter {
     s.stream.kill();
     const summary = this.publicState();
     summary.state = 'done';
-    log.info(`Durchsage ${s.id} beendet`);
+    log.info(`Durchsage ${s.id} beendet, ${Math.round(s.stream.bytesOut / 1024)} KB gesendet`);
     if (this.session === s) this.session = null;
     this.emit('update', summary);
     this.#emit();

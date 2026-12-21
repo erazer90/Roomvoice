@@ -126,15 +126,23 @@ async function ensureMic() {
     source = ctx.createMediaStreamSource(stream);
   }
   await ctx.audioWorklet.addModule('worklet.js');
-  const node = new AudioWorkletNode(ctx, 'pcm-capture', { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1 });
+  const node = new AudioWorkletNode(ctx, 'pcm-capture', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
   node.port.onmessage = ({ data }) => {
     ui.level.style.transform = `scale(${1 + Math.min(0.25, data.level * 1.5)})`;
     const s = app.server;
     if (app.talking && s.mine && s.state === 'live') wsSend(data.pcm);
   };
   source.connect(node);
-  if (ctx.state === 'suspended') await ctx.resume();
+  // Safari rechnet nur Knoten, die am Ausgang hängen. Lautstärke 0, damit das Handy nichts abspielt.
+  const mute = new GainNode(ctx, { gain: 0 });
+  node.connect(mute).connect(ctx.destination);
   app.audio = { stream, ctx, node };
+  // Browser starten Audio erst nach einem abgeschlossenen Tippen. Beim allerersten Halten kann das noch fehlen.
+  if (ctx.state !== 'running') await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 1000))]);
+  if (ctx.state !== 'running') {
+    releaseMic();
+    throw new Error('Bitte loslassen und noch einmal gedrückt halten.');
+  }
   return app.audio;
 }
 
