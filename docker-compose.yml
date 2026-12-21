@@ -1,0 +1,20 @@
+services:
+  roomvoice:
+    build: .
+    container_name: roomvoice
+    restart: unless-stopped
+    # Pflicht: SSDP (Sonos) und mDNS (Nest) brauchen Multicast im Heimnetz.
+    network_mode: host
+    volumes:
+      - ./data:/data
+    environment:
+      # IP dieses Rechners im Heimnetz. Leer = automatisch (bei mehreren Netzwerkkarten besser setzen).
+      ADVERTISE_IP: ""
+      # Weitere Namen fürs Zertifikat, z. B. "nas.fritz.box"
+      PUBLIC_HOSTS: ""
+      # PIN gegen ungebetene Durchsagen aus dem WLAN (Gäste!). Dringend empfohlen.
+      ACCESS_PIN: ""
+      ANNOUNCE_VOLUME: "45"
+      # Falls die automatische Suche nichts findet: feste Adressen
+      # SONOS_HOSTS: "192.168.178.30"
+      # CAST_HOSTS: "Küche=192.168.178.40,192.168.178.41"

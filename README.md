@@ -1,0 +1,120 @@
+# Roomvoice
+
+Live-Durchsagen vom Handy auf **Sonos** und **Google Nest / Cast**, direkt im Heimnetz.
+Es gibt keine Cloud, keine Aufnahme und keine Sprachassistenten. Du hältst den Knopf, sprichst, und es kommt aus den Lautsprechern.
+
+```
+Handy (Browser/PWA) ──WebSocket (PCM)──▶ Roomvoice-Server ──ffmpeg──▶ MP3-Livestream (HTTP)
+                                              │                         ▲          ▲
+                                              ├── UPnP/SOAP :1400 ──▶ Sonos ──────┘          │
+                                              └── Cast v2 TLS :8009 ─▶ Nest/Google Home ─────┘
+```
+
+## Was du erwarten kannst
+
+| | |
+|---|---|
+| **Verzögerung** | Server rund 170 ms (gemessen). Sonos und Cast puffern Live-Streams zusätzlich, das ergibt **erfahrungsgemäß 1,5 bis 4 s Gesamtverzögerung**. Das ist eine Grenze der Geräte, keine Software-Bremse. |
+| **Synchronität** | Sonos und Nest laufen **nicht synchron** zueinander. Beide im selben Raum ergeben ein Echo. Innerhalb einer Sonos-Gruppe oder einer Cast-Lautsprechergruppe läuft es synchron. |
+| **Ablauf** | Taste drücken → „Verbinde…“ (Lautsprecher holen den Stream) → Gong → **LIVE** → loslassen → Lautsprecher spielen aus → vorheriger Zustand wird wiederhergestellt. |
+| **Aufnahme** | Keine. Audio liegt nur im Arbeitsspeicher, maximal 0,5 s Rückpuffer pro Durchsage, und wird nie auf Datenträger geschrieben. |
+
+## Voraussetzungen
+
+- Ein Rechner, der dauerhaft im Heimnetz läuft (NAS, Raspberry Pi, Mini-PC) mit Docker, **im selben Netz/VLAN wie die Lautsprecher**.
+- **Sonos (S2): UPnP muss eingeschaltet sein.** In der Sonos-App unter Konto → Datenschutz & Sicherheit → UPnP.
+  Sonos hat 2025 empfohlen, UPnP abzuschalten ([Security Advisory 2025-0002](https://www.sonos.com/security-advisory-2025-0002), 25.08.2025). Die Lücke ist ab S2-Version 17.1.1 geschlossen. Mit aktueller Firmware ist UPnP an also vertretbar. Bei S1-Geräten bleibt die Lücke offen.
+- Google Nest / Google Home / Chromecast-Audio-Geräte: keine Einstellung nötig.
+
+## Installation (Docker)
+
+```bash
+git clone <dieses Repo> roomvoice && cd roomvoice
+mkdir -p data && sudo chown 1000:1000 data
+# In docker-compose.yml mindestens ACCESS_PIN setzen, bei mehreren Netzwerkkarten auch ADVERTISE_IP.
+docker compose up -d --build
+docker compose logs -f
+```
+
+Das Log zeigt die Bedienadresse, z. B. `https://192.168.178.20:8443`, und den Link zum Heimnetz-Zertifikat.
+
+`network_mode: host` ist Pflicht. Ohne ihn finden weder die Sonos-Suche (SSDP) noch die Cast-Suche (mDNS) etwas, und die Lautsprecher erreichen den Stream nicht.
+
+Ohne Docker: Node.js ≥ 20, `ffmpeg` (mit libmp3lame) und `openssl` installieren, dann `npm ci && npm start`.
+
+## Handy einrichten (einmalig)
+
+Browser geben das Mikrofon nur über HTTPS frei. Roomvoice erzeugt dafür eine eigene Heimnetz-CA.
+Diese CA ist technisch auf private IP-Bereiche und Heimnetz-Namen (`.local`, `.lan`, `.home.arpa`, `.fritz.box` …) beschränkt (X.509 Name Constraints). Mit ihr lassen sich keine gültigen Zertifikate für öffentliche Websites ausstellen.
+
+1. Im Handy-Browser `http://<server-ip>:8080/ca.crt` öffnen.
+2. **iPhone:** Einstellungen → „Profil geladen“ → Installieren. Danach Einstellungen → Allgemein → Info → Zertifikatsvertrauenseinstellungen → „Roomvoice Heimnetz-CA“ einschalten.
+   **Android:** Einstellungen → Sicherheit → Weitere Einstellungen → Verschlüsselung & Anmeldedaten → Zertifikat installieren → CA-Zertifikat. Die Menüs heißen je nach Hersteller etwas anders.
+3. `https://<server-ip>:8443` öffnen, Mikrofon erlauben.
+4. „Zum Home-Bildschirm hinzufügen“. Dann startet Roomvoice wie eine App.
+
+Wer schon ein eigenes Zertifikat oder einen Reverse Proxy hat: `TLS_CERT`/`TLS_KEY` setzen oder `HTTPS_PORT=0` (UI dann über HTTP, TLS macht der Proxy).
+
+## Bedienung
+
+- **Halten zum Sprechen.** Mit „Einrasten“ reicht Tippen zum Starten und Stoppen. Am Desktop geht auch die Leertaste.
+- Erst sprechen, wenn **LIVE** angezeigt wird. Vorher holen die Lautsprecher den Stream ab, dann folgt der Gong.
+- Die Auswahl der Lautsprecher und die Lautstärke merkt sich das Handy.
+- Es kann immer nur eine Durchsage gleichzeitig laufen. Andere Handys sehen „Andere Durchsage läuft“.
+- Bricht die Verbindung ab oder geht die App in den Hintergrund, endet die Durchsage automatisch.
+
+## Verhalten an den Lautsprechern
+
+**Sonos**
+- Vorher werden Quelle, Titel, Position, Lautstärke und Stummschaltung gesichert und danach wiederhergestellt. Lief Musik aus der Sonos-Warteschlange oder Radio, geht es dort weiter.
+- Ist ein Raum **Gruppenkoordinator**, hört die ganze Gruppe die Durchsage. Die UI zeigt „spielt mit: …“.
+- Ist ein Raum **Gruppenmitglied**, wird er für die Durchsage kurz aus der Gruppe gelöst und danach wieder eingegliedert.
+- Liefen vorher Spotify Connect oder AirPlay, lassen sich diese nicht fortsetzen. Die UI zeigt dann einen Hinweis.
+
+**Google Nest / Cast**
+- Lautstärke wird gesichert und wiederhergestellt.
+- Lief vorher eine andere App (Spotify, YouTube Music …), wird sie durch die Durchsage beendet. Cast erlaubt Dritten nicht, fremde Sitzungen fortzusetzen. Die UI zeigt das an.
+- **Lautsprechergruppen** aus der Google-Home-App erscheinen als eigener Eintrag und spielen synchron.
+
+## Konfiguration
+
+| Variable | Standard | Bedeutung |
+|---|---|---|
+| `ACCESS_PIN` | leer | PIN für App und API. **Setzen**, sonst kann jeder im WLAN Durchsagen machen. |
+| `ADVERTISE_IP` | automatisch | IP, unter der die Lautsprecher den Server erreichen. |
+| `PUBLIC_HOSTS` | leer | Zusätzliche Hostnamen fürs Zertifikat, z. B. `nas.fritz.box`. |
+| `HTTPS_PORT` / `HTTP_PORT` | 8443 / 8080 | Bedienung / Stream für Lautsprecher. |
+| `ANNOUNCE_VOLUME` | 45 | Standard-Durchsagelautstärke (0–100). Pro Handy änderbar. |
+| `CHIME` | on | `off` schaltet den Gong ab. |
+| `BITRATE_KBPS` | 96 | MP3-Bitrate (mono). |
+| `CONNECT_TIMEOUT_MS` | 5000 | So lange wird höchstens auf die Lautsprecher gewartet. |
+| `TAIL_MS` | 3500 | Nach dem Loslassen: Zeit zum Ausspielen des Gerätepuffers. Bei abgeschnittenem Satzende erhöhen. |
+| `MAX_SESSION_MS` | 180000 | Sicherheitsabschaltung. |
+| `SONOS_HOSTS` | leer | Feste Sonos-IP(s), wenn SSDP nicht durchkommt. Eine reicht. |
+| `CAST_HOSTS` | leer | Feste Cast-Geräte: `Name=IP[:Port]`, kommagetrennt. |
+| `DISCOVERY` | on | `off` = nur feste Geräte. |
+| `TLS_CERT` / `TLS_KEY` | leer | Eigenes Zertifikat statt Heimnetz-CA. |
+| `LOG_LEVEL` | info | `debug` zeigt jeden Steuerbefehl. |
+
+Kommen neue Hostnamen hinzu, die nicht unter die Heimnetz-Domains fallen: `data/tls` löschen, neu starten, CA neu installieren.
+
+## Fehlersuche
+
+| Symptom | Ursache / Lösung |
+|---|---|
+| Keine Lautsprecher gefunden | `network_mode: host` fehlt, Server in anderem VLAN, oder Multicast blockiert. Dann `SONOS_HOSTS` / `CAST_HOSTS` setzen. |
+| Sonos: „HTTP 403“ oder Verbindung abgelehnt | UPnP in der Sonos-App aus. |
+| Lautsprecher bleibt bei „puffert“ | Gerät erreicht `http://ADVERTISE_IP:8080` nicht. IP prüfen, Firewall auf dem Server prüfen. |
+| Satzanfang fehlt | Erst bei **LIVE** sprechen. Gong ggf. anlassen, er überbrückt das Anlaufen. |
+| Satzende fehlt | `TAIL_MS` erhöhen. |
+| Mikrofon gesperrt | Seite nicht über HTTPS geöffnet oder CA nicht vertraut. |
+
+## Entwicklung
+
+```bash
+npm install
+npm test          # Unit-Tests + End-to-End mit simuliertem Sonos (SOAP) und simuliertem Cast-Gerät (TLS)
+LOG_LEVEL=debug npm start
+```
+
+Aufbau: `src/audio.js` (Echtzeittakt, Jitterpuffer, ffmpeg), `src/announcer.js` (Ablauf einer Durchsage), `src/sonos/*` (UPnP), `src/cast/*` (Cast-v2-Protokoll ohne Fremdbibliothek), `public/*` (PWA).

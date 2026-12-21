@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#101418">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="stylesheet" href="/style.css">
+  <title>Roomvoice</title>
+</head>
+<body>
+  <header>
+    <h1>Roomvoice</h1>
+    <span id="conn" class="conn" title="Verbindung zum Server">●</span>
+  </header>
+
+  <div id="insecure" class="notice" hidden>
+    <strong>Mikrofon gesperrt.</strong> Der Browser gibt das Mikrofon nur über HTTPS frei.
+    Installiere einmalig das <a id="ca-link" href="/ca.crt">Heimnetz-Zertifikat</a> und öffne dann
+    <a id="https-link" href="#">die HTTPS-Adresse</a>.
+  </div>
+
+  <main>
+    <section class="ptt-wrap">
+      <button id="ptt" class="ptt" type="button" aria-label="Sprechen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2Z"/></svg>
+        <span class="ring" id="level"></span>
+      </button>
+      <p id="status" class="status" role="status" aria-live="polite">Verbinde…</p>
+      <p id="detail" class="detail"></p>
+    </section>
+
+    <section class="controls">
+      <label class="row">
+        <span>Lautstärke</span>
+        <input id="volume" type="range" min="5" max="100" step="1">
+        <output id="volume-out"></output>
+      </label>
+      <label class="row switch">
+        <span>Einrasten <small>(Tippen statt Halten)</small></span>
+        <input id="latch" type="checkbox">
+      </label>
+    </section>
+
+    <section class="devices">
+      <div class="devices-head">
+        <h2>Lautsprecher</h2>
+        <div>
+          <button id="all" type="button" class="link">Alle</button>
+          <button id="none" type="button" class="link">Keine</button>
+          <button id="refresh" type="button" class="link" title="Neu suchen">↻</button>
+        </div>
+      </div>
+      <div id="device-list" class="device-list"><p class="muted">Suche Lautsprecher…</p></div>
+    </section>
+  </main>
+
+  <dialog id="pin-dialog">
+    <form method="dialog">
+      <h2>PIN</h2>
+      <input id="pin-input" type="password" inputmode="numeric" autocomplete="current-password" required>
+      <button type="submit">OK</button>
+    </form>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

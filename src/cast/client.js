@@ -1,0 +1,223 @@
+// Direkte Cast-Verbindung (TLS, Port 8009) zu Nest/Google-Home-Lautsprechern und Lautsprechergruppen.
+import tls from 'node:tls';
+import { EventEmitter } from 'node:events';
+import { DEFAULT_MEDIA_RECEIVER, FrameReader, NS, encodeMessage } from './protocol.js';
+import { logger } from '../log.js';
+
+const log = logger('cast');
+const SENDER = 'sender-roomvoice';
+
+export class CastClient extends EventEmitter {
+  constructor({ host, port = 8009, timeoutMs = 8000 }) {
+    super();
+    this.host = host;
+    this.port = port;
+    this.timeoutMs = timeoutMs;
+    this.requestId = 1;
+    this.pending = new Map();
+    this.connected = new Set();
+  }
+
+  connect() {
+    return new Promise((resolve, reject) => {
+      // Cast-Geräte nutzen selbstsignierte Zertifikate. Authentizität prüft Cast selbst nicht über die PKI.
+      const sock = tls.connect({ host: this.host, port: this.port, rejectUnauthorized: false, timeout: this.timeoutMs });
+      this.sock = sock;
+      const reader = new FrameReader((m) => this.#onMessage(m));
+      sock.once('secureConnect', () => {
+        sock.setTimeout(0);
+        this.#open('receiver-0');
+        this.heartbeat = setInterval(() => this.send(NS.heartbeat, 'receiver-0', { type: 'PING' }), 5000);
+        resolve(this);
+      });
+      sock.on('data', (d) => {
+        try {
+          reader.push(d);
+        } catch (err) {
+          log.warn(this.host, err.message);
+          sock.destroy();
+        }
+      });
+      sock.on('timeout', () => sock.destroy(new Error('Zeitüberschreitung')));
+      sock.on('error', (err) => {
+        reject(new Error(`Cast ${this.host}:${this.port}: ${err.code || err.message}`));
+        this.#failAll(err);
+      });
+      sock.on('close', () => {
+        clearInterval(this.heartbeat);
+        this.#failAll(new Error('Verbindung geschlossen'));
+        this.emit('close');
+      });
+    });
+  }
+
+  #open(dest) {
+    if (this.connected.has(dest)) return;
+    this.connected.add(dest);
+    this.send(NS.connection, dest, { type: 'CONNECT', origin: {}, userAgent: 'Roomvoice', senderInfo: { sdkType: 2, version: '1', platform: 4 } });
+  }
+
+  send(namespace, dest, payload) {
+    if (!this.sock || this.sock.destroyed) return;
+    this.sock.write(encodeMessage({ sourceId: SENDER, destinationId: dest, namespace, payload }));
+  }
+
+  request(namespace, dest, payload) {
+    const requestId = this.requestId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(requestId);
+        reject(new Error(`${payload.type}: keine Antwort von ${this.host}`));
+      }, this.timeoutMs);
+      this.pending.set(requestId, { resolve, reject, timer });
+      this.send(namespace, dest, { ...payload, requestId });
+    });
+  }
+
+  #failAll(err) {
+    for (const [id, p] of this.pending) {
+      clearTimeout(p.timer);
+      p.reject(err);
+      this.pending.delete(id);
+    }
+  }
+
+  #onMessage(m) {
+    const d = m.data;
+    if (!d) return;
+    if (m.namespace === NS.heartbeat && d.type === 'PING') {
+      this.send(NS.heartbeat, m.sourceId, { type: 'PONG' });
+      return;
+    }
+    if (d.requestId && this.pending.has(d.requestId)) {
+      const p = this.pending.get(d.requestId);
+      clearTimeout(p.timer);
+      this.pending.delete(d.requestId);
+      if (/FAILED|ERROR|INVALID/.test(d.type)) p.reject(new Error(`${d.type}${d.reason ? `: ${d.reason}` : ''}`));
+      else p.resolve(d);
+    }
+    this.emit('message', m);
+  }
+
+  async getStatus() {
+    const r = await this.request(NS.receiver, 'receiver-0', { type: 'GET_STATUS' });
+    return r.status;
+  }
+
+  setVolume(volume) {
+    return this.request(NS.receiver, 'receiver-0', { type: 'SET_VOLUME', volume });
+  }
+
+  // Startet den Default Media Receiver und wartet, bis er läuft.
+  async launchDefaultReceiver() {
+    const r = await this.request(NS.receiver, 'receiver-0', { type: 'LAUNCH', appId: DEFAULT_MEDIA_RECEIVER });
+    let app = r.status?.applications?.find((a) => a.appId === DEFAULT_MEDIA_RECEIVER);
+    if (!app) {
+      app = await new Promise((resolve, reject) => {
+        const t = setTimeout(() => {
+          this.off('message', on);
+          reject(new Error('Default Media Receiver startet nicht'));
+        }, this.timeoutMs);
+        const on = (m) => {
+          const a = m.data?.status?.applications?.find((x) => x.appId === DEFAULT_MEDIA_RECEIVER);
+          if (a) {
+            clearTimeout(t);
+            this.off('message', on);
+            resolve(a);
+          }
+        };
+        this.on('message', on);
+      });
+    }
+    this.#open(app.transportId);
+    return app;
+  }
+
+  load(transportId, { url, title = 'Durchsage' }) {
+    return this.request(NS.media, transportId, {
+      type: 'LOAD',
+      autoplay: true,
+      currentTime: 0,
+      media: {
+        contentId: url,
+        contentUrl: url,
+        contentType: 'audio/mpeg',
+        streamType: 'LIVE',
+        metadata: { metadataType: 0, title },
+      },
+    });
+  }
+
+  stopApp(sessionId) {
+    return this.request(NS.receiver, 'receiver-0', { type: 'STOP', sessionId });
+  }
+
+  close() {
+    clearInterval(this.heartbeat);
+    try {
+      this.sock?.end();
+    } catch {}
+  }
+}
+
+// Steuerung eines Cast-Ziels für eine Durchsage.
+export class CastPlayer {
+  constructor(device) {
+    this.device = device;
+  }
+
+  async #client() {
+    if (this.client && !this.client.sock?.destroyed) return this.client;
+    this.client = await new CastClient({ host: this.device.host, port: this.device.port }).connect();
+    return this.client;
+  }
+
+  async snapshot() {
+    const c = await this.#client();
+    const status = await c.getStatus();
+    const app = status?.applications?.[0];
+    this.snap = {
+      level: status?.volume?.level ?? null,
+      muted: !!status?.volume?.muted,
+      app: app && !app.isIdleScreen ? { appId: app.appId, name: app.displayName } : null,
+    };
+    return this.snap;
+  }
+
+  async play(streamUrl, volume) {
+    const c = await this.#client();
+    await c.setVolume({ level: Math.max(0, Math.min(1, volume / 100)) });
+    if (this.snap?.muted) await c.setVolume({ muted: false });
+    const app = await c.launchDefaultReceiver();
+    this.sessionId = app.sessionId;
+    await c.load(app.transportId, { url: streamUrl });
+  }
+
+  async restore() {
+    const warnings = [];
+    const c = this.client;
+    if (!c) return warnings;
+    try {
+      if (this.sessionId) await c.stopApp(this.sessionId);
+    } catch (err) {
+      warnings.push(`Stop: ${err.message}`);
+    }
+    try {
+      if (this.snap?.level != null) await c.setVolume({ level: this.snap.level });
+      if (this.snap?.muted) await c.setVolume({ muted: true });
+    } catch (err) {
+      warnings.push(`Lautstärke: ${err.message}`);
+    }
+    if (this.snap?.app && this.snap.app.appId !== DEFAULT_MEDIA_RECEIVER) {
+      warnings.push(`Vorherige Wiedergabe (${this.snap.app.name}) wurde beendet. Cast erlaubt keine Fortsetzung durch Dritte.`);
+    }
+    c.close();
+    this.client = null;
+    return warnings;
+  }
+
+  dispose() {
+    this.client?.close();
+    this.client = null;
+  }
+}
